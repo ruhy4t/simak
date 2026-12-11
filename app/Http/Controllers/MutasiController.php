@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\SatuanPendidikan;
 use App\Services\FileUploadService;
+use App\Services\MutationRevisionHistoryService;
 use App\Services\MutasiService;
 use App\Services\TemporaryUploadService;
 use Illuminate\Http\Request;
@@ -19,6 +20,7 @@ class MutasiController extends Controller
     protected FileUploadService $fileUploadService;
     protected MutasiService $mutasiService;
     protected TemporaryUploadService $temporaryUploadService;
+    protected MutationRevisionHistoryService $revisionHistoryService;
 
     private const DRAFT_EMPTY_NISN = '0000000000';
     private const DRAFT_EMPTY_NPSN = '00000000';
@@ -27,12 +29,14 @@ class MutasiController extends Controller
     public function __construct(
         FileUploadService $fileUploadService,
         MutasiService $mutasiService,
-        TemporaryUploadService $temporaryUploadService
+        TemporaryUploadService $temporaryUploadService,
+        MutationRevisionHistoryService $revisionHistoryService
     )
     {
         $this->fileUploadService = $fileUploadService;
         $this->mutasiService = $mutasiService;
         $this->temporaryUploadService = $temporaryUploadService;
+        $this->revisionHistoryService = $revisionHistoryService;
     }
 
     public function uploadArsip(Request $request, $id)
@@ -493,6 +497,28 @@ class MutasiController extends Controller
             'updated_at' => now(),
         ];
 
+        $revisionChanges = $this->revisionHistoryService->diff(
+            $mutasi,
+            array_diff_key($updateData, array_flip(['status', 'catatan_berkas', 'updated_at'])),
+            [
+                'nama_murid' => ['item' => 'Data Murid', 'field' => 'Nama Murid'],
+                'nisn' => ['item' => 'Data Murid', 'field' => 'NISN'],
+                'nis' => ['item' => 'Data Murid', 'field' => 'NIS'],
+                'tempat_lahir' => ['item' => 'Data Murid', 'field' => 'Tempat Lahir'],
+                'tanggal_lahir' => ['item' => 'Data Murid', 'field' => 'Tanggal Lahir'],
+                'jenis_kelamin' => ['item' => 'Data Murid', 'field' => 'Jenis Kelamin'],
+                'kelas' => ['item' => 'Data Murid', 'field' => 'Kelas'],
+                'nomor_surat_sekolah' => ['item' => 'Surat Mutasi', 'field' => 'Nomor Surat'],
+                'tanggal_surat_sekolah' => ['item' => 'Surat Mutasi', 'field' => 'Tanggal Surat'],
+                'npsn_sekolah_tujuan' => ['item' => 'Sekolah Tujuan', 'field' => 'NPSN'],
+                'nama_sekolah_tujuan' => ['item' => 'Sekolah Tujuan', 'field' => 'Nama Sekolah'],
+                'alamat_sekolah_tujuan' => ['item' => 'Sekolah Tujuan', 'field' => 'Alamat'],
+                'kabupaten_kota_tujuan' => ['item' => 'Sekolah Tujuan', 'field' => 'Kabupaten/Kota'],
+                'provinsi_tujuan' => ['item' => 'Sekolah Tujuan', 'field' => 'Provinsi'],
+                'alasan_pindah' => ['item' => 'Data Mutasi', 'field' => 'Alasan Pindah'],
+            ]
+        );
+
         if ($this->supportsSubmissionTimeline()) {
             $updateData['last_submitted_at'] = now();
             $updateData['revision_count'] = DB::raw('revision_count + 1');
@@ -501,9 +527,40 @@ class MutasiController extends Controller
         // Add file paths if new files uploaded
         foreach ($filePaths as $field => $path) {
             $updateData[$field] = $path;
+            $documentLabels = [
+                'file_suket_keluar' => 'Surat Keterangan Keluar',
+                'file_suket_dapo' => 'Surat Dapodik',
+                'file_suket_diterima' => 'Surat Diterima',
+                'file_rapor' => 'Rapor',
+            ];
+            $revisionChanges[] = $this->revisionHistoryService->documentChange(
+                'Dokumen',
+                $documentLabels[$field],
+                !empty($mutasi->{$field})
+            );
         }
 
-        DB::table('mutasi_keluar')->where('id_mutasi', $id)->update($updateData);
+        try {
+            DB::beginTransaction();
+            DB::table('mutasi_keluar')->where('id_mutasi', $id)->update($updateData);
+            $this->revisionHistoryService->record(
+                'keluar',
+                $id,
+                ((int) ($mutasi->revision_count ?? 0)) + 1,
+                $mutasi->catatan_berkas,
+                $mutasi->status,
+                $user->username,
+                $revisionChanges
+            );
+            DB::commit();
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            Log::error('Failed to save mutasi keluar revision history: ' . $e->getMessage(), [
+                'exception' => $e,
+            ]);
+
+            return back()->with('error', 'Gagal menyimpan perbaikan data mutasi keluar.');
+        }
 
         // Notify Dinas about revision resubmission
         $updatedMutasi = DB::table('mutasi_keluar')->where('id_mutasi', $id)->first();
@@ -886,7 +943,9 @@ class MutasiController extends Controller
         if (empty($mutasi->file_suket_keluar) && empty($mutasi->file_suket_dapo) && !empty($mutasi->file_suket_diterima))
             $firstDocKey = 'file_suket_diterima';
 
-        return view('mutasi.keluar.show', compact('mutasi', 'firstDocKey'));
+        $revisionHistories = $this->revisionHistoryService->forMutation('keluar', $id);
+
+        return view('mutasi.keluar.show', compact('mutasi', 'firstDocKey', 'revisionHistories'));
     }
 
     public function verify(Request $request, string $id)

@@ -119,6 +119,8 @@
         @endif
         {{-- END NOTIFICATION --}}
 
+        <x-mutation-revision-history :histories="$revisionHistories" />
+
         <!-- Full Width School Info -->
         <div class="bg-linear-to-r from-blue-50 to-indigo-50 border border-blue-200 rounded-xl p-5">
             <h4 class="font-bold text-slate-800 mb-3 border-b border-blue-200 pb-2">Informasi Perpindahan Sekolah</h4>

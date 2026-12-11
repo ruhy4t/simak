@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\SatuanPendidikan;
 use App\Services\MutasiService;
 use App\Services\FileUploadService;
+use App\Services\MutationRevisionHistoryService;
 use App\Services\PdfService;
 use App\Services\ImageConversionService;
 use Illuminate\Http\Request;
@@ -24,17 +25,20 @@ class MutasiMasukController extends Controller
     protected FileUploadService $fileUploadService;
     protected PdfService $pdfService;
     protected ImageConversionService $imageService;
+    protected MutationRevisionHistoryService $revisionHistoryService;
 
     public function __construct(
         MutasiService $mutasiService,
         FileUploadService $fileUploadService,
         PdfService $pdfService,
-        ImageConversionService $imageService
+        ImageConversionService $imageService,
+        MutationRevisionHistoryService $revisionHistoryService
     ) {
         $this->mutasiService = $mutasiService;
         $this->fileUploadService = $fileUploadService;
         $this->pdfService = $pdfService;
         $this->imageService = $imageService;
+        $this->revisionHistoryService = $revisionHistoryService;
     }
 
     /**
@@ -67,6 +71,19 @@ class MutasiMasukController extends Controller
     private function sanitizeNisn($nisn): ?string
     {
         return $this->mutasiService->sanitizeNisn($nisn);
+    }
+
+    private function studentDocumentLabel(string $field): string
+    {
+        return match ($field) {
+            'file_surat_pindah' => 'Surat Keterangan Pindah Sekolah',
+            'file_surat_dapodik' => 'Surat Keterangan Pindah Dapodik',
+            'file_rekomendasi' => 'Surat Rekomendasi',
+            'file_ijazah_sd' => 'Ijazah SD/Sederajat',
+            'file_rapor' => 'Rapor Terakhir',
+            'file_surat_penyaluran' => 'Surat Penyaluran Pendidikan',
+            default => $field,
+        };
     }
 
     public function uploadArsip(Request $request, $id)
@@ -810,7 +827,9 @@ class MutasiMasukController extends Controller
             ->where('id_mutasi', $id)
             ->get();
 
-        return view('mutasi.masuk.show', compact('mutasi', 'siswaList'));
+        $revisionHistories = $this->revisionHistoryService->forMutation('masuk', $id);
+
+        return view('mutasi.masuk.show', compact('mutasi', 'siswaList', 'revisionHistories'));
     }
 
     public function verify(Request $request, string $id)
@@ -1352,10 +1371,26 @@ class MutasiMasukController extends Controller
                 'npsn_sekolah_tujuan' => $this->sanitizeNpsn($request->npsn_sekolah_tujuan),
                 'nama_sekolah_tujuan' => $this->sanitize($request->nama_sekolah_tujuan),
                 'alamat_sekolah_tujuan' => $this->sanitize($request->alamat_sekolah_tujuan),
+                'provinsi_tujuan' => $this->sanitize($request->provinsi_tujuan),
+                'kabupaten_kota_tujuan' => $this->sanitize($request->kabupaten_kota_tujuan),
                 'status' => 'Menunggu Verifikasi Dinas', // Reset Status
                 'catatan_berkas' => null, // Clear notes
                 'updated_at' => now(),
             ];
+
+            $revisionChanges = $this->revisionHistoryService->diff(
+                $mutasi,
+                array_diff_key($updateData, array_flip(['status', 'catatan_berkas', 'updated_at'])),
+                [
+                    'nomor_surat' => ['item' => 'Data Surat', 'field' => 'Nomor Surat'],
+                    'tanggal_surat' => ['item' => 'Data Surat', 'field' => 'Tanggal Surat'],
+                    'npsn_sekolah_tujuan' => ['item' => 'Sekolah Tujuan', 'field' => 'NPSN'],
+                    'nama_sekolah_tujuan' => ['item' => 'Sekolah Tujuan', 'field' => 'Nama Sekolah'],
+                    'alamat_sekolah_tujuan' => ['item' => 'Sekolah Tujuan', 'field' => 'Alamat'],
+                    'provinsi_tujuan' => ['item' => 'Sekolah Tujuan', 'field' => 'Provinsi'],
+                    'kabupaten_kota_tujuan' => ['item' => 'Sekolah Tujuan', 'field' => 'Kabupaten/Kota'],
+                ]
+            );
 
             if ($this->supportsSubmissionTimeline()) {
                 $updateData['last_submitted_at'] = now();
@@ -1391,6 +1426,11 @@ class MutasiMasukController extends Controller
                 // Upload new secure
                 $newPath = $this->fileUploadService->uploadSuratPermohonan($request, $id);
                 $updateData['file_surat_permohonan'] = $newPath;
+                $revisionChanges[] = $this->revisionHistoryService->documentChange(
+                    'Dokumen',
+                    'Surat Permohonan',
+                    !empty($mutasi->file_surat_permohonan)
+                );
             }
 
             DB::table('mutasi_masuk')->where('id_mutasi', $id)->update($updateData);
@@ -1414,6 +1454,22 @@ class MutasiMasukController extends Controller
                     'tanggal_diterima' => $data['tanggal_diterima'],
                     'updated_at' => now()
                 ];
+
+                $studentName = $existingSiswa->nama_murid ?: "ID {$siswaId}";
+                $revisionChanges = array_merge(
+                    $revisionChanges,
+                    $this->revisionHistoryService->diff(
+                        $existingSiswa,
+                        array_diff_key($siswaUpdate, ['updated_at' => true]),
+                        [
+                            'nama_murid' => ['item' => "Murid {$studentName}", 'field' => 'Nama Murid'],
+                            'nisn' => ['item' => "Murid {$studentName}", 'field' => 'NISN'],
+                            'jenis_kelamin' => ['item' => "Murid {$studentName}", 'field' => 'Jenis Kelamin'],
+                            'kelas' => ['item' => "Murid {$studentName}", 'field' => 'Kelas'],
+                            'tanggal_diterima' => ['item' => "Murid {$studentName}", 'field' => 'Tanggal Diterima'],
+                        ]
+                    )
+                );
 
                 // Handle PDF files (Standard)
                 $fileFields = ['file_surat_pindah', 'file_surat_dapodik', 'file_rekomendasi', 'file_ijazah_sd', 'file_rapor', 'file_surat_penyaluran'];
@@ -1439,6 +1495,11 @@ class MutasiMasukController extends Controller
                             $subDir
                         );
                         $siswaUpdate[$field] = $newPath;
+                        $revisionChanges[] = $this->revisionHistoryService->documentChange(
+                            "Murid {$studentName}",
+                            $this->studentDocumentLabel($field),
+                            !empty($existingSiswa->{$field})
+                        );
                     }
                 }
 
@@ -1470,6 +1531,11 @@ class MutasiMasukController extends Controller
                             try {
                                 \Illuminate\Support\Facades\Storage::disk($disk)->put($destinationPath, file_get_contents($tempPath));
                                 $siswaUpdate['file_rekam_didik'] = $destinationPath;
+                                $revisionChanges[] = $this->revisionHistoryService->documentChange(
+                                    "Murid {$studentName}",
+                                    'Rekam Didik',
+                                    !empty($existingSiswa->file_rekam_didik)
+                                );
                                 @unlink($tempPath);
                             } catch (\Exception $e) {
                                 Log::error("Failed to upload converted WebP (Rev): " . $e->getMessage());
@@ -1485,6 +1551,11 @@ class MutasiMasukController extends Controller
                                 "siswa_{$siswaId}_rekam_rev",
                                 $uploadPathKey
                             );
+                            $revisionChanges[] = $this->revisionHistoryService->documentChange(
+                                "Murid {$studentName}",
+                                'Rekam Didik',
+                                !empty($existingSiswa->file_rekam_didik)
+                            );
                         }
                     } elseif ($mimeType === 'application/pdf') {
                         $subDir = $this->fileUploadService->getDateBasedPath('masuk');
@@ -1495,6 +1566,11 @@ class MutasiMasukController extends Controller
                             $subDir
                         );
                         $siswaUpdate['file_rekam_didik'] = $newPath;
+                        $revisionChanges[] = $this->revisionHistoryService->documentChange(
+                            "Murid {$studentName}",
+                            'Rekam Didik',
+                            !empty($existingSiswa->file_rekam_didik)
+                        );
                     }
                 }
 
@@ -1502,6 +1578,16 @@ class MutasiMasukController extends Controller
                     ->where('id', $siswaId)
                     ->update($siswaUpdate);
             }
+
+            $this->revisionHistoryService->record(
+                'masuk',
+                $id,
+                ((int) ($mutasi->revision_count ?? 0)) + 1,
+                $mutasi->catatan_berkas,
+                $mutasi->status,
+                $user->username,
+                $revisionChanges
+            );
 
             DB::commit();
 

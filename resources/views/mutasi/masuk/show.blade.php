@@ -139,6 +139,8 @@
             @endif
             {{-- END NOTIFICATION --}}
 
+            <x-mutation-revision-history :histories="$revisionHistories" />
+
             <!-- Layout Split untuk Verifikasi Dinas -->
             @if(in_array(auth()->user()->role, ['Operator', 'Sekolah']) && $mutasi->status === 'Selesai' && $mutasi->file_arsip_scan)
                 <div x-data="{ showDoc: false }"
