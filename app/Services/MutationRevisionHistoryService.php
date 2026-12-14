@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class MutationRevisionHistoryService
 {
@@ -47,6 +48,17 @@ class MutationRevisionHistoryService
         string $submittedBy,
         array $changes
     ): void {
+        // History was added after the resubmission flow. Keep legacy deployments
+        // working until the history migration has been applied.
+        if (!Schema::hasTable('mutation_revision_histories')) {
+            return;
+        }
+
+        $revisionNumber = (int) DB::table('mutation_revision_histories')
+            ->where('mutation_type', $mutationType)
+            ->where('mutation_id', $mutationId)
+            ->max('revision_number') + 1;
+
         DB::table('mutation_revision_histories')->insert([
             'mutation_type' => $mutationType,
             'mutation_id' => $mutationId,

@@ -89,4 +89,34 @@ class MutationRevisionHistoryServiceTest extends TestCase
             $service->documentChange('Dokumen', 'Rapor', true)
         );
     }
+
+    public function test_record_does_not_block_resubmission_when_history_table_is_missing(): void
+    {
+        Schema::drop('mutation_revision_histories');
+
+        $service = app(MutationRevisionHistoryService::class);
+
+        $service->record('masuk', 'MM-001', 1, 'Perbaiki data.', 'Perlu Perbaikan', 'operator', []);
+
+        $this->assertFalse(Schema::hasTable('mutation_revision_histories'));
+    }
+
+    public function test_record_uses_next_stored_revision_number(): void
+    {
+        $service = app(MutationRevisionHistoryService::class);
+
+        $service->record('masuk', 'MM-001', 1, 'Perbaiki data.', 'Perlu Perbaikan', 'operator', []);
+        $service->record('masuk', 'MM-001', 1, 'Perbaiki lagi.', 'Perlu Perbaikan', 'operator', []);
+
+        $this->assertSame(
+            [1, 2],
+            DB::table('mutation_revision_histories')
+                ->where('mutation_type', 'masuk')
+                ->where('mutation_id', 'MM-001')
+                ->orderBy('revision_number')
+                ->pluck('revision_number')
+                ->map(fn ($number) => (int) $number)
+                ->all()
+        );
+    }
 }
