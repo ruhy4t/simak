@@ -1344,7 +1344,9 @@ class MutasiMasukController extends Controller
         // File Validation Setup
         $isFileRequired = ($mutasi->status === 'Dibatalkan') ? 'required' : 'nullable';
 
-        if ($request->hasFile('file_surat_permohonan')) {
+        if ($mutasi->status === 'Perlu Perbaikan' && ($mutasi->verif_surat_permohonan ?? false)) {
+            $rules['file_surat_permohonan'] = 'prohibited';
+        } elseif ($request->hasFile('file_surat_permohonan')) {
             $rules['file_surat_permohonan'] = 'required|file|mimes:pdf|max:1024';
             $messages['file_surat_permohonan.required'] = 'File Surat Permohonan wajib diunggah.';
             $messages['file_surat_permohonan.mimes'] = 'File Surat Permohonan harus berformat PDF.';
@@ -1457,6 +1459,10 @@ class MutasiMasukController extends Controller
                 $fileFields = ['file_surat_pindah', 'file_surat_dapodik', 'file_rekomendasi', 'file_ijazah_sd', 'file_rapor', 'file_surat_penyaluran'];
 
                 foreach ($fileFields as $field) {
+                    $verification = 'verif_'.substr($field, 5);
+                    if ($mutasi->status === 'Perlu Perbaikan' && ($existingSiswa->$verification ?? false)) {
+                        continue;
+                    }
                     $inputKey = "siswa.{$siswaId}.{$field}";
                     if ($request->hasFile($inputKey)) {
                         $replacedFiles[] = $existingSiswa->$field;
@@ -1486,7 +1492,7 @@ class MutasiMasukController extends Controller
 
                 // Handle Rekam Didik (Image/PDF)
                 $rdKey = "siswa.{$siswaId}.file_rekam_didik";
-                if ($request->hasFile($rdKey)) {
+                if ($request->hasFile($rdKey) && ($mutasi->status !== 'Perlu Perbaikan' || empty($existingSiswa->verif_rekam_didik))) {
                     $replacedFiles[] = $existingSiswa->file_rekam_didik;
 
                     $file = $request->file($rdKey);

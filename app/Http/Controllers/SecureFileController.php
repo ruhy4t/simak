@@ -85,10 +85,6 @@ class SecureFileController extends Controller
 
         $this->authorizeFileAccess($foundPath);
 
-        if ($request->isMethod('HEAD')) {
-            return response('', 200, ['Cache-Control' => 'private, no-store']);
-        }
-
         $extension = strtolower(pathinfo($foundPath, PATHINFO_EXTENSION));
 
         $mimeType = match ($extension) {

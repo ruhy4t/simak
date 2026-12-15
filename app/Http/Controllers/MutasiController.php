@@ -418,6 +418,14 @@ class MutasiController extends Controller
         $rules['file_suket_diterima'] = "$isFileRequired|file|mimes:pdf|max:1024";
         $rules['file_rapor'] = "$isFileRequired|file|mimes:pdf|max:2048";
 
+        if ($mutasi->status === 'Perlu Perbaikan') {
+            foreach (['suket_keluar', 'suket_dapo', 'suket_diterima', 'rapor'] as $document) {
+                if ($mutasi->{'verif_'.$document} ?? false) {
+                    $rules['file_'.$document] = 'prohibited';
+                }
+            }
+        }
+
         $messages = [
             // Student Data
             'nama_murid.required' => 'Nama Murid wajib diisi.',

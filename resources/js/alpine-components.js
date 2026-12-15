@@ -1,32 +1,24 @@
 export function registerAlpineComponents(Alpine) {
-    // Limit concurrent storage lookups for submissions with many students.
-    const checks = Array(3).fill(Promise.resolve());
-    Alpine.data('revisionDocumentPreview', () => ({
-        state: 'checking',
-        open: false,
-        init() {
-            const url = this.$el.dataset.url;
-            if (!url) {
-                this.state = 'missing';
-                return;
+    Alpine.data('revisionFile', () => ({
+        filename: 'Belum dipilih',
+        showFilename(event) {
+            this.filename = event.target.files[0]?.name || 'Belum dipilih';
+        },
+    }));
+
+    Alpine.data('revisionForm', () => ({
+        selected: 0,
+        updateFiles(event) {
+            if (event.target.type !== 'file') return;
+            const inputs = event.currentTarget.querySelectorAll('input[type="file"]');
+            this.selected = Array.from(inputs).filter(input => input.files.length).length;
+        },
+        revealField(event) {
+            let section = event.target.closest('details');
+            while (section) {
+                section.open = true;
+                section = section.parentElement.closest('details');
             }
-            const next = checks.shift().then(() => this.check(url));
-            checks.push(next);
-        },
-        async check(url) {
-            this.state = 'checking';
-            try {
-                const response = await fetch(url, { method: 'HEAD', cache: 'no-store', redirect: 'error' });
-                this.state = response.status === 404 ? 'missing' : response.ok ? 'ready' : 'error';
-            } catch {
-                this.state = 'error';
-            }
-        },
-        retry() {
-            return this.check(this.$el.closest('[data-url]').dataset.url);
-        },
-        toggle() {
-            this.open = !this.open;
         },
     }));
 
