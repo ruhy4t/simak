@@ -58,7 +58,7 @@ class SecureFileController extends Controller
 
         $foundPath = null;
 
-        foreach ($pathsToTry as $tryPath) {
+        foreach (array_unique($pathsToTry) as $tryPath) {
             if (Storage::disk($disk)->exists($tryPath)) {
                 $foundPath = $tryPath;
                 break;
@@ -77,10 +77,17 @@ class SecureFileController extends Controller
 
         if (!$foundPath) {
             Log::warning("File not found in any storage: {$path}");
-            abort(404, 'File tidak ditemukan.');
+            return response('Berkas tidak ditemukan. Untuk pengajuan yang perlu perbaikan, unggah ulang berkas melalui formulir perbaikan.', 404, [
+                'Content-Type' => 'text/plain; charset=UTF-8',
+                'Cache-Control' => 'private, no-store',
+            ]);
         }
 
         $this->authorizeFileAccess($foundPath);
+
+        if ($request->isMethod('HEAD')) {
+            return response('', 200, ['Cache-Control' => 'private, no-store']);
+        }
 
         $extension = strtolower(pathinfo($foundPath, PATHINFO_EXTENSION));
 

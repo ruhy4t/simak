@@ -884,6 +884,7 @@ class MutasiMasukController extends Controller
             }
 
             DB::table('mutasi_masuk')->where('id_mutasi', $id)->update([
+                'verif_surat_permohonan' => $request->boolean('verifikasi_surat_permohonan'),
                 'catatan_berkas' => $this->sanitize($request->catatan_berkas),
                 'status' => $status,
                 'updated_at' => now(),

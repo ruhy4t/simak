@@ -96,6 +96,7 @@ class RevokeMutationApprovalTest extends TestCase
     public function test_incoming_document_changes_roll_back_when_status_update_fails(): void
     {
         $this->actingAs(new User(['role' => 'Dinas', 'username' => 'reviewer']));
+        Schema::table('mutasi_masuk', fn (Blueprint $table) => $table->boolean('verif_surat_permohonan')->nullable());
         Schema::create('mutasi_masuk_siswa', function (Blueprint $table) {
             $table->id();
             $table->string('id_mutasi');

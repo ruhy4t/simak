@@ -1,14 +1,32 @@
 export function registerAlpineComponents(Alpine) {
+    // Limit concurrent storage lookups for submissions with many students.
+    const checks = Array(3).fill(Promise.resolve());
     Alpine.data('revisionDocumentPreview', () => ({
-        previewFailed: false,
-
-        inspect(frame) {
-            try {
-                const body = frame.contentDocument?.body?.innerText || '';
-                this.previewFailed = /404\s*\|\s*NOT FOUND|file tidak ditemukan|not found/i.test(body);
-            } catch {
-                this.previewFailed = false;
+        state: 'checking',
+        open: false,
+        init() {
+            const url = this.$el.dataset.url;
+            if (!url) {
+                this.state = 'missing';
+                return;
             }
+            const next = checks.shift().then(() => this.check(url));
+            checks.push(next);
+        },
+        async check(url) {
+            this.state = 'checking';
+            try {
+                const response = await fetch(url, { method: 'HEAD', cache: 'no-store', redirect: 'error' });
+                this.state = response.status === 404 ? 'missing' : response.ok ? 'ready' : 'error';
+            } catch {
+                this.state = 'error';
+            }
+        },
+        retry() {
+            return this.check(this.$el.closest('[data-url]').dataset.url);
+        },
+        toggle() {
+            this.open = !this.open;
         },
     }));
 

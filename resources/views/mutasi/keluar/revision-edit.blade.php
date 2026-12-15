@@ -3,7 +3,7 @@
 @section('title', 'Perbaiki Mutasi Keluar')
 
 @section('content')
-    <div class="space-y-8 animate-fade-in-up" x-data="{ activeDoc: null }">
+    <div class="space-y-8 animate-fade-in-up">
         <!-- Header -->
         <div class="flex items-center gap-4">
             <a href="{{ route('mutasi.keluar.show', $mutasi->id_mutasi) }}"
@@ -23,7 +23,7 @@
         </div>
 
         <!-- Catatan Dinas -->
-        @if($mutasiArr['catatan_berkas'] ?? null)
+        @if($mutasi->catatan_berkas ?? null)
             <div class="bg-amber-50 border border-amber-100 rounded-2xl p-6 relative overflow-hidden">
                 <div class="absolute top-0 right-0 p-4 opacity-10">
                     <i class="bi bi-exclamation-triangle-fill text-amber-900 text-9xl"></i>
@@ -35,7 +35,7 @@
                     </h3>
                     <div class="bg-white/50 backdrop-blur-xs rounded-xl p-4 border border-amber-100/50">
                         <p class="text-amber-900 whitespace-pre-line font-medium leading-relaxed">
-                            {{ $mutasiArr['catatan_berkas'] }}</p>
+                            {{ $mutasi->catatan_berkas }}</p>
                     </div>
                 </div>
             </div>
@@ -220,14 +220,7 @@
                     class="w-full px-4 py-2.5 bg-slate-50 border-0 rounded-xl focus:ring-2 focus:ring-slate-100 focus:bg-white transition text-slate-900">{{ old('alasan_pindah', $mutasi->alasan_pindah) }}</textarea>
             </div>
 
-            <!-- Upload Dokumen - Smart Filtering berdasarkan verifikasi -->
-            <div>
-                <h3 class="text-lg font-bold text-slate-900 mb-6 flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-lg bg-orange-100 flex items-center justify-center">
-                        <i class="bi bi-file-earmark-pdf-fill text-orange-600 text-xl"></i>
-                    </div>
-                    Dokumen yang Perlu Diperbaiki
-                </h3>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 @php
                     // Logika dokumen wajib Mutasi Keluar
                     $mutasiArr = (array) $mutasi;
@@ -256,93 +249,22 @@
                         'file_rapor' => [
                             'label' => 'Rapor',
                             'verif' => 'verif_rapor',
-                            'max' => 5,
+                            'max' => 2,
                             'required' => true
                         ],
                     ];
 
-                    // Filter dokumen:
-                    $filteredDokumen = [];
-                    $mutasiArr = (array) $mutasi; // Cast to array for safe access
-                    foreach ($dokumen as $field => $info) {
-                        $verifField = $info['verif'];
-                        // Safe access: check if column exists, default to null
-                        $verifStatus = $mutasiArr[$verifField] ?? null;
-                        $fileExists = !empty($mutasiArr[$field] ?? null);
-
-                        // Skip jika tidak wajib DAN file tidak ada
-                        if (!$info['required'] && !$fileExists) {
-                            continue;
-                        }
-
-                        // Tampilkan jika:
-                        // 1. Ditolak (0)
-                        // 2. Belum diverifikasi (null)
-                        // 3. File wajib tapi kosong (Missing)
-                        if ($verifStatus === 0 || $verifStatus === null || ($info['required'] && !$fileExists)) {
-                            $filteredDokumen[$field] = $info;
-                        }
-                    }
                 @endphp
-
-                @if(count($filteredDokumen) > 0)
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        @foreach($filteredDokumen as $field => $info)
-                            @php
-                                $verifField = $info['verif'];
-                                $isRejected = ($mutasiArr[$verifField] ?? null) === 0;
-                                $currentFile = $mutasiArr[$field] ?? null;
-                            @endphp
-                            <div
-                                class="p-4 {{ $isRejected ? 'bg-rose-50 border-rose-200' : 'bg-amber-50 border-amber-200' }} rounded-xl border transition-all hover:shadow-xs">
-                                <label
-                                    class="block text-xs font-bold uppercase tracking-wide {{ $isRejected ? 'text-rose-800' : 'text-amber-800' }} mb-2 flex items-center gap-2">
-                                    <i class="bi {{ $isRejected ? 'bi-x-circle-fill' : 'bi-exclamation-circle-fill' }} text-lg"></i>
-                                    {{ $info['label'] }} (PDF)
-                                </label>
-                                <input type="file" name="{{ $field }}" accept=".pdf"
-                                    onchange="validateFile(this, {{ $info['max'] }})"
-                                    class="w-full text-xs text-slate-500 file:mr-2 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold {{ $isRejected ? 'file:bg-rose-100 file:text-rose-700 hover:file:bg-rose-200' : 'file:bg-amber-100 file:text-amber-700 hover:file:bg-amber-200' }} transition">
-                                @if($currentFile)
-                                    <div class="mt-3">
-                                        <button type="button" @click="activeDoc = activeDoc === '{{ $field }}' ? null : '{{ $field }}'"
-                                            :class="activeDoc === '{{ $field }}' ? 'bg-sky-600 text-white ring-2 ring-offset-1 ring-sky-500 font-bold shadow-md' : 'bg-white text-sky-600 border border-slate-200 hover:bg-sky-50'"
-                                            class="inline-flex items-center gap-2 text-xs font-semibold px-3 py-1.5 rounded-lg transition">
-                                            <i class="bi bi-eye"></i> Lihat file saat ini
-                                        </button>
-                                        <div x-data="revisionDocumentPreview" x-show="activeDoc === '{{ $field }}'" x-transition
-                                            class="mt-2 border rounded-lg overflow-hidden shadow-xs">
-                                            <iframe x-show="!previewFailed" @load="inspect($el)" loading="lazy" title="Pratinjau dokumen murid" src="{{ route('dokumen.view', ['path' => $currentFile]) }}"
-                                                class="w-full bg-slate-100 h-64"></iframe>
-                                            <div x-cloak x-show="previewFailed" class="p-4 bg-amber-50 text-amber-800 text-sm" role="alert">Berkas lama tidak ditemukan. Pilih berkas pengganti sebelum mengirim ulang.</div>
-                                            <a x-show="!previewFailed" rel="noopener" href="{{ route('dokumen.view', ['path' => $currentFile]) }}" target="_blank"
-                                                class="block text-center py-2 bg-slate-50 text-sky-600 text-xs font-medium hover:bg-slate-100 transition border-t border-slate-200">
-                                                <i class="bi bi-box-arrow-up-right mr-1"></i> Buka Layar Penuh (Tab Baru)
-                                            </a>
-                                        </div>
-                                    </div>
-                                @endif
-                                @if($isRejected)
-                                    <p class="mt-2 text-xs font-semibold text-rose-600 bg-white/50 px-2 py-1 rounded-sm inline-block">
-                                        <i class="bi bi-arrow-up-circle mr-1"></i> Perbaiki sesuai catatan
-                                    </p>
-                                @elseif(empty($currentFile) && $info['required'])
-                                    <p class="mt-2 text-xs font-semibold text-amber-600 bg-white/50 px-2 py-1 rounded-sm inline-block">
-                                        <i class="bi bi-exclamation-circle mr-1"></i> File wajib belum diunggah
-                                    </p>
-                                @endif
-                            </div>
-                        @endforeach
-                    </div>
-                @else
-                    <div
-                        class="bg-emerald-50 border border-emerald-100 rounded-xl p-4 flex items-center gap-3 text-emerald-700">
-                        <i class="bi bi-check-circle-fill text-2xl text-emerald-500"></i>
-                        <p class="text-sm font-medium">
-                            Semua dokumen telah lolos verifikasi. Tidak ada dokumen yang perlu diperbaiki.
-                        </p>
-                    </div>
-                @endif
+                @foreach($dokumen as $field => $info)
+                    @php
+                        $path = $mutasiArr[$field] ?? null;
+                        $status = $mutasiArr[$info['verif']] ?? null;
+                        $editable = !$path || in_array($status, [0, '0', false], true) || $mutasi->status === 'Dibatalkan';
+                    @endphp
+                    @continue(!$path && !$info['required'] && $mutasi->status !== 'Dibatalkan')
+                    <x-revision-document :label="$info['label']" :name="$field" :path="$path"
+                        :editable="$editable" :max="$info['max']" />
+                @endforeach
             </div>
 
             <!-- Tombol Submit -->

@@ -3,14 +3,14 @@
 @section('title', 'Perbaiki Mutasi Masuk')
 
 @section('content')
-    <div class="space-y-8 animate-fade-in-up" x-data="{ activeDoc: null }">
+    <div class="space-y-8 animate-fade-in-up">
         <!-- Header -->
-        <div class="flex items-center gap-4">
+        <div class="flex flex-wrap items-center gap-4">
             <a href="{{ route('mutasi.masuk.show', $mutasi->id_mutasi) }}" class="w-10 h-10 flex items-center justify-center bg-white border border-slate-200 rounded-xl text-slate-500 hover:text-sky-600 hover:border-sky-200 transition shadow-xs">
                 <i class="bi bi-arrow-left text-xl"></i>
             </a>
             <div class="flex-1">
-                <h1 class="text-2xl font-bold text-slate-900">Perbaiki Data Mutasi Masuk</h1>
+                <h1 class="text-xl sm:text-2xl font-bold text-slate-900">Perbaiki Data Mutasi Masuk</h1>
                 <div class="flex items-center gap-2 mt-1 text-sm text-slate-500">
                     <span class="px-2 py-0.5 bg-slate-100 rounded-sm text-slate-600 font-mono">#{{ $mutasi->id_mutasi }}</span>
                 </div>
@@ -118,34 +118,16 @@
                             class="w-full px-4 py-2.5 bg-slate-50 border-0 rounded-xl focus:ring-2 focus:ring-sky-100 focus:bg-white transition text-slate-900">
                     </div>
 
-                    <!-- File Surat (Optional Update) -->
+                    @php
+                        $canReplaceLetter = $mutasi->status === 'Dibatalkan'
+                            || empty($mutasi->file_surat_permohonan)
+                            || (isset($mutasi->verif_surat_permohonan)
+                                ? !$mutasi->verif_surat_permohonan
+                                : preg_match('/^\s*-?\s*surat permohonan (?:izin mutasi )?tidak sesuai/im', $mutasi->catatan_berkas ?? ''));
+                    @endphp
                     <div class="md:col-span-2">
-                        <label class="block text-sm font-semibold text-slate-700 mb-2">Surat Permohonan (unggah jika perlu diganti)</label>
-                        <div class="flex items-center gap-4 p-4 bg-slate-50 rounded-xl border border-slate-100">
-                            <div class="flex-1">
-                                <input type="file" name="file_surat_permohonan" accept="application/pdf"
-                                    class="w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-sky-50 file:text-sky-700 hover:file:bg-sky-100 transition">
-                                <p class="text-xs text-slate-500 mt-1">Maks 2MB. Kosongkan jika tidak ada perubahan.</p>
-                            </div>
-                            @if($mutasi->file_surat_permohonan)
-                                <div class="w-full">
-                                    <button type="button" @click="activeDoc = activeDoc === 'surat_permohonan' ? null : 'surat_permohonan'"
-                                        :class="activeDoc === 'surat_permohonan' ? 'bg-sky-600 text-white ring-2 ring-offset-1 ring-sky-500 font-bold shadow-md' : 'bg-white text-sky-600 border border-sky-100 hover:text-sky-800 hover:shadow-md'"
-                                        class="flex items-center justify-center gap-2 text-sm px-4 py-2 rounded-xl transition w-full">
-                                        <i class="bi bi-eye"></i> Lihat File Saat Ini
-                                    </button>
-                                    <div x-data="revisionDocumentPreview" x-show="activeDoc === 'surat_permohonan'" x-transition class="mt-2 border rounded-xl overflow-hidden shadow-xs">
-                                        <iframe x-show="!previewFailed" @load="inspect($el)" loading="lazy" title="Pratinjau surat permohonan" src="{{ route('dokumen.view', ['path' => $mutasi->file_surat_permohonan]) }}"
-                                            class="w-full bg-slate-100 h-96"></iframe>
-                                        <div x-cloak x-show="previewFailed" class="p-4 bg-amber-50 text-amber-800 text-sm" role="alert">Berkas lama tidak ditemukan. Pilih berkas pengganti sebelum mengirim ulang.</div>
-                                        <a x-show="!previewFailed" rel="noopener" href="{{ route('dokumen.view', ['path' => $mutasi->file_surat_permohonan]) }}" target="_blank"
-                                           class="block text-center py-2 bg-slate-50 text-sky-600 text-xs font-medium hover:bg-slate-100 transition border-t border-slate-200">
-                                            <i class="bi bi-box-arrow-up-right mr-1"></i> Buka Layar Penuh (Tab Baru)
-                                        </a>
-                                    </div>
-                                </div>
-                            @endif
-                        </div>
+                        <x-revision-document label="Surat Permohonan" name="file_surat_permohonan"
+                            :path="$mutasi->file_surat_permohonan" :editable="$canReplaceLetter" :max="1" :show-preview="true" />
                     </div>
                 </div>
             </div>
@@ -216,9 +198,7 @@
                                 </div>
 
                                 <!-- Dokumen Murid -->
-                                <div class="mt-6 border-t pt-4">
-                                    <h4 class="text-sm font-semibold text-gray-900 mb-3">Dokumen Pendukung yang Perlu Diperbaiki
-                                    </h4>
+                                <div class="mt-6">
                                     @php
                                         // Logika untuk menentukan dokumen wajib berdasarkan status Luar Negeri
                                         $isLuarNegeri = $siswa->asal_luar_negeri == 1;
@@ -261,110 +241,40 @@
                                             ],
                                         ];
 
-                                        $filteredDokumen = [];
-                                        foreach ($dokumen as $field => $info) {
-                                            $verifField = $info['verif'];
-                                            $verifStatus = $siswa->$verifField ?? null;
-                                            $fileExists = !empty($siswa->$field);
-
-                                            // Skip jika tidak wajib DAN file tidak ada (berarti memang tidak perlu)
-                                            if (!$info['required'] && !$fileExists) {
-                                                continue;
-                                            }
-
-                                            // Tampilkan jika:
-                                            // 1. Ditolak (0)
-                                            // 2. Belum diverifikasi (null)
-                                            // 3. File wajib tapi kosong (Missing)
-                                            if ($verifStatus === 0 || $verifStatus === null || ($info['required'] && !$fileExists)) {
-                                                $filteredDokumen[$field] = $info['label'];
-                                            }
-                                        }
                                     @endphp
-
-                                    @if(count($filteredDokumen) > 0)
-                                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                                            @foreach($filteredDokumen as $field => $label)
-                                                @php
-                                                    $verifField = $dokumen[$field]['verif'];
-                                                    $isRejected = ($siswa->$verifField ?? null) === 0;
-                                                @endphp
-                                                <div
-                                                    class="p-4 {{ $isRejected ? 'bg-rose-50 border-rose-200' : 'bg-amber-50 border-amber-200' }} rounded-xl border transition-all hover:shadow-xs">
-                                                    <label
-                                                        class="block text-xs font-bold uppercase tracking-wide {{ $isRejected ? 'text-rose-800' : 'text-amber-800' }} mb-2 flex items-center gap-2">
-                                                        <i class="bi {{ $isRejected ? 'bi-x-circle-fill' : 'bi-exclamation-circle-fill' }} text-lg"></i>
-                                                        {{ $label }}
-                                                    </label>
-                                                    <div class="flex items-center gap-2">
-                                                        <input type="file" name="siswa[{{ $siswa->id }}][{{ $field }}]"
-                                                            accept="application/pdf"
-                                                            class="block w-full text-xs text-slate-500 file:mr-2 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold {{ $isRejected ? 'file:bg-rose-100 file:text-rose-700 hover:file:bg-rose-200' : 'file:bg-amber-100 file:text-amber-700 hover:file:bg-amber-200' }} transition">
-
-                                                        @if($siswa->$field ?? null)
-                                                            <button type="button" @click="activeDoc = activeDoc === '{{ "siswa_{$siswa->id}_{$field}" }}' ? null : '{{ "siswa_{$siswa->id}_{$field}" }}'"
-                                                                :class="activeDoc === '{{ "siswa_{$siswa->id}_{$field}" }}' ? 'bg-sky-600 text-white ring-2 ring-offset-1 ring-sky-500 font-bold shadow-md' : 'bg-white text-sky-600 border border-slate-200 hover:border-sky-200 hover:text-sky-800'"
-                                                                class="p-2 rounded-lg transition" title="Lihat file saat ini">
-                                                                <i class="bi bi-eye"></i>
-                                                            </button>
-                                                        @endif
-                                                    </div>
-
-                                                    @if($siswa->$field ?? null)
-                                                        <div x-data="revisionDocumentPreview" x-show="activeDoc === '{{ "siswa_{$siswa->id}_{$field}" }}'" x-transition class="mt-2 border rounded-lg overflow-hidden shadow-xs">
-                                                            <iframe x-show="!previewFailed" loading="lazy" title="Pratinjau dokumen murid" src="{{ route('dokumen.view', ['path' => $siswa->$field]) }}"
-                                                                @load="inspect($el)"
-                                                                class="w-full bg-slate-100 h-80"></iframe>
-                                                            <div x-cloak x-show="previewFailed" class="p-4 bg-amber-50 text-amber-800 text-sm" role="alert">
-                                                                Berkas lama tidak ditemukan. Pilih berkas pengganti sebelum mengirim ulang.
-                                                            </div>
-                                                            <a x-show="!previewFailed" href="{{ route('dokumen.view', ['path' => $siswa->$field]) }}" target="_blank" rel="noopener"
-                                                            class="block text-center py-2 bg-slate-50 text-sky-600 text-xs font-medium hover:bg-slate-100 transition border-t border-slate-200">
-                                                                <i class="bi bi-box-arrow-up-right mr-1"></i> Buka Layar Penuh
-                                                            </a>
-                                                        </div>
-                                                    @endif
-                                                    @if($isRejected)
-                                                        <p class="mt-2 text-xs font-semibold text-rose-600 bg-white/50 px-2 py-1 rounded-sm inline-block">
-                                                            <i class="bi bi-arrow-up-circle mr-1"></i> Perbaiki sesuai catatan
-                                                        </p>
-                                                    @elseif(!$siswa->$field)
-                                                        <p class="mt-2 text-xs font-semibold text-amber-600 bg-white/50 px-2 py-1 rounded-sm inline-block">
-                                                            <i class="bi bi-exclamation-circle mr-1"></i> File wajib belum diunggah
-                                                        </p>
-                                                    @endif
-                                                </div>
-                                            @endforeach
-                                        </div>
-                                    @else
-                                        <div class="bg-emerald-50 border border-emerald-100 rounded-xl p-4 flex items-center gap-3 text-emerald-700">
-                                            <i class="bi bi-check-circle-fill text-2xl text-emerald-500"></i>
-                                            <p class="text-sm font-medium">
-                                                Semua dokumen murid ini telah lolos verifikasi.
-                                            </p>
-                                        </div>
-                                    @endif
+                                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                                        @foreach($dokumen as $field => $info)
+                                            @php
+                                                $path = $siswa->$field ?? null;
+                                                $status = $siswa->{$info['verif']} ?? null;
+                                                $editable = !$path || in_array($status, [0, '0', false], true)
+                                                    || ($mutasi->status === 'Dibatalkan' && $status === null);
+                                            @endphp
+                                            @continue(!$path && !$info['required'])
+                                            <x-revision-document :label="$info['label']" :path="$path" :editable="$editable"
+                                                :name="'siswa['.$siswa->id.']['.$field.']'" />
+                                        @endforeach
+                                    </div>
                                 </div>
                             </div>
-                        </div>
                     @endforeach
+                </div>
             </div>
-    </div>
 
-    <!-- Submit Buttons -->
-    <div class="flex justify-end gap-3 sticky bottom-6 z-10 w-full">
-        <div class="flex gap-4 bg-white/80 backdrop-blur-md p-2 rounded-2xl shadow-xl border border-slate-200/50">
-            <a href="{{ route('mutasi.masuk.show', $mutasi->id_mutasi) }}"
-                class="px-6 py-3 bg-white border border-slate-300 shadow-xs hover:bg-slate-50 text-slate-700 rounded-xl transition font-medium">
-                Batal
-            </a>
-            <button type="submit"
-                class="px-6 py-3 bg-blue-600 shadow-lg shadow-blue-500/20 hover:bg-blue-700 text-white rounded-xl transition font-bold flex items-center">
-                <i class="bi bi-check-lg mr-2"></i> Simpan Perubahan & Kirim Ulang
-            </button>
+        <!-- Submit Buttons -->
+        <div class="flex justify-end gap-3 sticky bottom-6 z-10 w-full">
+            <div class="flex flex-col-reverse sm:flex-row gap-2 bg-white/80 backdrop-blur-md p-2 rounded-2xl shadow-xl border border-slate-200/50">
+                <a href="{{ route('mutasi.masuk.show', $mutasi->id_mutasi) }}"
+                    class="px-6 py-3 bg-white border border-slate-300 shadow-xs hover:bg-slate-50 text-slate-700 rounded-xl transition font-medium">
+                    Batal
+                </a>
+                <button type="submit"
+                    class="justify-center px-4 py-3 bg-blue-600 shadow-lg shadow-blue-500/20 hover:bg-blue-700 text-white rounded-xl transition font-bold flex items-center">
+                    <i class="bi bi-check-lg mr-2"></i> Simpan Perubahan & Kirim Ulang
+                </button>
+            </div>
         </div>
-    </div>
-    </form>
+        </form>
     </div>
 
     @push('scripts')
@@ -380,4 +290,5 @@
                 isDinasEntry: {{ auth()->user()->role === 'Dinas' || auth()->user()->role === 'SuperAdmin' ? 'true' : 'false' }} 
                                                             };
         </script>
-    @endpush@endsection
+    @endpush
+@endsection
