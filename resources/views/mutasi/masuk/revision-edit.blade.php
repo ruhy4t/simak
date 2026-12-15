@@ -38,6 +38,14 @@
             </div>
         @endif
 
+        @if($mutasi->status === 'Perlu Perbaikan')
+            <p class="mb-4 text-sm leading-relaxed text-slate-700">
+                Ikuti catatan Dinas dan lengkapi dokumen wajib yang belum tersedia.
+                Unggah pengganti hanya untuk berkas yang perlu diperbaiki atau tidak ditemukan.
+                Berkas lain tetap digunakan. Setelah dikirim ulang, pengajuan akan diperiksa kembali oleh Dinas.
+            </p>
+        @endif
+
         <form action="{{ route('mutasi.masuk.revision.submit', $mutasi->id_mutasi) }}" method="POST"
             enctype="multipart/form-data" class="space-y-8">
             @csrf
@@ -112,8 +120,7 @@
 
                     <!-- File Surat (Optional Update) -->
                     <div class="md:col-span-2">
-                        <label class="block text-sm font-semibold text-slate-700 mb-2">File Surat Permohonan (Update jika
-                            perlu)</label>
+                        <label class="block text-sm font-semibold text-slate-700 mb-2">Surat Permohonan (unggah jika perlu diganti)</label>
                         <div class="flex items-center gap-4 p-4 bg-slate-50 rounded-xl border border-slate-100">
                             <div class="flex-1">
                                 <input type="file" name="file_surat_permohonan" accept="application/pdf"
@@ -127,10 +134,11 @@
                                         class="flex items-center justify-center gap-2 text-sm px-4 py-2 rounded-xl transition w-full">
                                         <i class="bi bi-eye"></i> Lihat File Saat Ini
                                     </button>
-                                    <div x-show="activeDoc === 'surat_permohonan'" x-transition class="mt-2 border rounded-xl overflow-hidden shadow-xs">
-                                        <iframe loading="lazy" title="Pratinjau surat permohonan" src="{{ route('dokumen.view', ['path' => $mutasi->file_surat_permohonan]) }}"
+                                    <div x-data="revisionDocumentPreview" x-show="activeDoc === 'surat_permohonan'" x-transition class="mt-2 border rounded-xl overflow-hidden shadow-xs">
+                                        <iframe x-show="!previewFailed" @load="inspect($el)" loading="lazy" title="Pratinjau surat permohonan" src="{{ route('dokumen.view', ['path' => $mutasi->file_surat_permohonan]) }}"
                                             class="w-full bg-slate-100 h-96"></iframe>
-                                        <a href="{{ route('dokumen.view', ['path' => $mutasi->file_surat_permohonan]) }}" target="_blank"
+                                        <div x-cloak x-show="previewFailed" class="p-4 bg-amber-50 text-amber-800 text-sm" role="alert">Berkas lama tidak ditemukan. Pilih berkas pengganti sebelum mengirim ulang.</div>
+                                        <a x-show="!previewFailed" rel="noopener" href="{{ route('dokumen.view', ['path' => $mutasi->file_surat_permohonan]) }}" target="_blank"
                                            class="block text-center py-2 bg-slate-50 text-sky-600 text-xs font-medium hover:bg-slate-100 transition border-t border-slate-200">
                                             <i class="bi bi-box-arrow-up-right mr-1"></i> Buka Layar Penuh (Tab Baru)
                                         </a>
@@ -308,7 +316,7 @@
                                                                 @load="inspect($el)"
                                                                 class="w-full bg-slate-100 h-80"></iframe>
                                                             <div x-cloak x-show="previewFailed" class="p-4 bg-amber-50 text-amber-800 text-sm" role="alert">
-                                                                Dokumen lama tidak ditemukan di penyimpanan. Pastikan file pengganti sudah dipilih sebelum mengirim ulang perbaikan.
+                                                                Berkas lama tidak ditemukan. Pilih berkas pengganti sebelum mengirim ulang.
                                                             </div>
                                                             <a x-show="!previewFailed" href="{{ route('dokumen.view', ['path' => $siswa->$field]) }}" target="_blank" rel="noopener"
                                                             class="block text-center py-2 bg-slate-50 text-sky-600 text-xs font-medium hover:bg-slate-100 transition border-t border-slate-200">

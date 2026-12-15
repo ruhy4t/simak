@@ -293,7 +293,9 @@ class FileUploadService
         $disk = $this->getDisk();
 
         // Upload to storage
-        Storage::disk($disk)->put($storedPath, file_get_contents($file->getRealPath()));
+        if (!Storage::disk($disk)->put($storedPath, file_get_contents($file->getRealPath()))) {
+            throw new \RuntimeException('Dokumen gagal disimpan.');
+        }
 
         Log::info("File uploaded to {$disk}: {$storedPath}");
 
@@ -367,7 +369,9 @@ class FileUploadService
         $disk = $targetDisk ?? $this->getDisk();
 
         // Upload
-        Storage::disk($disk)->put($storedPath, file_get_contents($file->getRealPath()));
+        if (!Storage::disk($disk)->put($storedPath, file_get_contents($file->getRealPath()))) {
+            throw new \RuntimeException('Dokumen gagal disimpan.');
+        }
         Log::info("Image uploaded to {$disk}: {$storedPath}");
 
         return $storedPath;
@@ -432,7 +436,7 @@ class FileUploadService
                 $filePaths[$field] = $this->uploadPdf(
                     $request->file($field),
                     $idMutasi,
-                    $field . '_rev',
+                    $field . '_rev_' . bin2hex(random_bytes(8)),
                     $subDir
                 );
             }

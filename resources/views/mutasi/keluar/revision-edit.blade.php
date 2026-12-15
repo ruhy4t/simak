@@ -43,6 +43,14 @@
 
         <!-- Form Perbaikan -->
         <!-- Form Perbaikan -->
+        @if($mutasi->status === 'Perlu Perbaikan')
+            <p class="mb-4 text-sm leading-relaxed text-slate-700">
+                Ikuti catatan Dinas dan lengkapi dokumen wajib yang belum tersedia.
+                Unggah pengganti hanya untuk berkas yang perlu diperbaiki atau tidak ditemukan.
+                Berkas lain tetap digunakan. Setelah dikirim ulang, pengajuan akan diperiksa kembali oleh Dinas.
+            </p>
+        @endif
+
         <form action="{{ route('mutasi.keluar.revision.submit', $mutasi->id_mutasi) }}" method="POST"
             enctype="multipart/form-data"
             class="bg-white rounded-2xl shadow-xs border border-slate-100 p-6 sm:p-8 space-y-8">
@@ -302,11 +310,12 @@
                                             class="inline-flex items-center gap-2 text-xs font-semibold px-3 py-1.5 rounded-lg transition">
                                             <i class="bi bi-eye"></i> Lihat file saat ini
                                         </button>
-                                        <div x-show="activeDoc === '{{ $field }}'" x-transition
+                                        <div x-data="revisionDocumentPreview" x-show="activeDoc === '{{ $field }}'" x-transition
                                             class="mt-2 border rounded-lg overflow-hidden shadow-xs">
-                                            <iframe loading="lazy" title="Pratinjau dokumen murid" src="{{ route('dokumen.view', ['path' => $currentFile]) }}"
+                                            <iframe x-show="!previewFailed" @load="inspect($el)" loading="lazy" title="Pratinjau dokumen murid" src="{{ route('dokumen.view', ['path' => $currentFile]) }}"
                                                 class="w-full bg-slate-100 h-64"></iframe>
-                                            <a href="{{ route('dokumen.view', ['path' => $currentFile]) }}" target="_blank"
+                                            <div x-cloak x-show="previewFailed" class="p-4 bg-amber-50 text-amber-800 text-sm" role="alert">Berkas lama tidak ditemukan. Pilih berkas pengganti sebelum mengirim ulang.</div>
+                                            <a x-show="!previewFailed" rel="noopener" href="{{ route('dokumen.view', ['path' => $currentFile]) }}" target="_blank"
                                                 class="block text-center py-2 bg-slate-50 text-sky-600 text-xs font-medium hover:bg-slate-100 transition border-t border-slate-200">
                                                 <i class="bi bi-box-arrow-up-right mr-1"></i> Buka Layar Penuh (Tab Baru)
                                             </a>

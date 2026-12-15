@@ -1397,34 +1397,15 @@ class MutasiMasukController extends Controller
                 $updateData['revision_count'] = DB::raw('revision_count + 1');
             }
 
-            // Helper for deletion
-            $deleteOldFile = function ($oldPath) {
-                if (empty($oldPath))
-                    return;
-
-                // Try Secure Path
-                $securePath = storage_path('app/dokumen_rahasia/' . $oldPath);
-                if (!file_exists($securePath) && str_starts_with($oldPath, 'dokumen/')) {
-                    $securePath = storage_path('app/dokumen_rahasia/' . substr($oldPath, 8));
-                }
-
-                // Try Public Path (Legacy)
-                $publicPath = public_path('storage/' . $oldPath);
-
-                if (file_exists($securePath)) {
-                    @unlink($securePath);
-                } elseif (file_exists($publicPath)) {
-                    @unlink($publicPath);
-                }
-            };
+            $revisionPrefix = $id . '_rev_' . bin2hex(random_bytes(8));
+            $replacedFiles = [];
 
             // Handle new Surat Permohonan (Secure Upload)
             if ($request->hasFile('file_surat_permohonan')) {
-                // Delete old
-                $deleteOldFile($mutasi->file_surat_permohonan);
+                $replacedFiles[] = $mutasi->file_surat_permohonan;
 
                 // Upload new secure
-                $newPath = $this->fileUploadService->uploadSuratPermohonan($request, $id);
+                $newPath = $this->fileUploadService->uploadSuratPermohonan($request, $revisionPrefix);
                 $updateData['file_surat_permohonan'] = $newPath;
                 $revisionChanges[] = $this->revisionHistoryService->documentChange(
                     'Dokumen',
@@ -1438,7 +1419,7 @@ class MutasiMasukController extends Controller
             // 2. Update Students
             $siswaData = $request->input('siswa', []);
             // Need relative date path for direct usage if needed, but services handle it.
-            $uploadPathKey = $this->fileUploadService->getRelativeDateBasedPath('masuk');
+            $uploadPathKey = $this->fileUploadService->getDateBasedPath('masuk');
 
             foreach ($siswaData as $siswaId => $data) {
                 // Ensure murid exists & belongs to this mutasi
@@ -1477,8 +1458,7 @@ class MutasiMasukController extends Controller
                 foreach ($fileFields as $field) {
                     $inputKey = "siswa.{$siswaId}.{$field}";
                     if ($request->hasFile($inputKey)) {
-                        // Delete old
-                        $deleteOldFile($existingSiswa->$field);
+                        $replacedFiles[] = $existingSiswa->$field;
 
                         // Upload new secure
                         // Note: fileUploadService->uploadPdf expects UploadedFile
@@ -1490,7 +1470,7 @@ class MutasiMasukController extends Controller
                         $subDir = $this->fileUploadService->getDateBasedPath('masuk');
                         $newPath = $this->fileUploadService->uploadPdf(
                             $file,
-                            $id,
+                            $revisionPrefix,
                             "siswa_{$siswaId}_{$field}_rev", // Uniform naming
                             $subDir
                         );
@@ -1506,15 +1486,14 @@ class MutasiMasukController extends Controller
                 // Handle Rekam Didik (Image/PDF)
                 $rdKey = "siswa.{$siswaId}.file_rekam_didik";
                 if ($request->hasFile($rdKey)) {
-                    // Delete old
-                    $deleteOldFile($existingSiswa->file_rekam_didik);
+                    $replacedFiles[] = $existingSiswa->file_rekam_didik;
 
                     $file = $request->file($rdKey);
                     $mimeType = $file->getMimeType();
                     if (in_array($mimeType, ['image/jpeg', 'image/png', 'image/webp'])) {
                         // Use /tmp for Vercel/Production safety
                         $tempDir = sys_get_temp_dir();
-                        $tempFilename = $this->sanitizeFilename($id) . "_siswa_{$siswaId}_rekam_rev.webp";
+                        $tempFilename = $this->sanitizeFilename($revisionPrefix) . "_siswa_{$siswaId}_rekam_rev.webp";
                         $tempPath = $tempDir . '/' . $tempFilename;
                         $conversionSuccess = false;
 
@@ -1529,7 +1508,9 @@ class MutasiMasukController extends Controller
                             $disk = $this->fileUploadService->isCloudStorage() ? 'b2' : 'private_docs';
 
                             try {
-                                \Illuminate\Support\Facades\Storage::disk($disk)->put($destinationPath, file_get_contents($tempPath));
+                                if (!Storage::disk($disk)->put($destinationPath, file_get_contents($tempPath))) {
+                                    throw new \RuntimeException('Rekam didik gagal disimpan.');
+                                }
                                 $siswaUpdate['file_rekam_didik'] = $destinationPath;
                                 $revisionChanges[] = $this->revisionHistoryService->documentChange(
                                     "Murid {$studentName}",
@@ -1547,7 +1528,7 @@ class MutasiMasukController extends Controller
                             // Fallback: Upload Original
                             $siswaUpdate['file_rekam_didik'] = $this->fileUploadService->uploadImage(
                                 $file,
-                                $id,
+                                $revisionPrefix,
                                 "siswa_{$siswaId}_rekam_rev",
                                 $uploadPathKey
                             );
@@ -1561,7 +1542,7 @@ class MutasiMasukController extends Controller
                         $subDir = $this->fileUploadService->getDateBasedPath('masuk');
                         $newPath = $this->fileUploadService->uploadPdf(
                             $file,
-                            $id,
+                            $revisionPrefix,
                             "siswa_{$siswaId}_rekam_didik_rev",
                             $subDir
                         );
@@ -1591,13 +1572,17 @@ class MutasiMasukController extends Controller
 
             DB::commit();
 
+            foreach ($replacedFiles as $oldPath) {
+                $this->fileUploadService->deleteOldFile($oldPath);
+            }
+
             // Notify Dinas
             $updatedMutasi = DB::table('mutasi_masuk')->where('id_mutasi', $id)->first();
             if ($updatedMutasi) {
                 \App\Helpers\NotificationHelper::notifyDinasNewSubmission($updatedMutasi, 'masuk');
             }
 
-            return redirect()->route('mutasi.masuk.show', $id)->with('success', 'Data perbaikan berhasil dikirim ulang (File lama telah dibersihkan).');
+            return redirect()->route('mutasi.masuk.show', $id)->with('success', 'Perbaikan berhasil dikirim ulang dan menunggu verifikasi Dinas.');
 
         } catch (\Exception $e) {
             DB::rollBack();

@@ -463,17 +463,12 @@ class MutasiController extends Controller
             return back()->withErrors($validator)->withInput();
         }
 
-        // Handle file uploads if new files provided
-        $filePaths = $this->fileUploadService->uploadMutasiKeluarRevisionFiles($request, $id);
-
-        // --- CLEANUP: Delete old files if replaced ---
-        foreach ($filePaths as $field => $newPath) {
-            if (!empty($mutasi->$field)) {
-                $this->fileUploadService->deleteOldFile($mutasi->$field);
-            }
+        try {
+            $filePaths = $this->fileUploadService->uploadMutasiKeluarRevisionFiles($request, $id);
+        } catch (\Exception $e) {
+            report($e);
+            return back()->withInput()->with('error', 'Berkas gagal disimpan. Pilih kembali berkas pengganti dan kirim ulang.');
         }
-        // ---------------------------------------------
-        // ---------------------------------------------
 
         // Build update data with sanitization
         $updateData = [
@@ -560,6 +555,12 @@ class MutasiController extends Controller
             ]);
 
             return back()->with('error', 'Gagal menyimpan perbaikan data mutasi keluar.');
+        }
+
+        foreach ($filePaths as $field => $newPath) {
+            if (!empty($mutasi->$field) && $mutasi->$field !== $newPath) {
+                $this->fileUploadService->deleteOldFile($mutasi->$field);
+            }
         }
 
         // Notify Dinas about revision resubmission
