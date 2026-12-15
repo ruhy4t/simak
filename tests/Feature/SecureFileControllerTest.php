@@ -38,7 +38,8 @@ class SecureFileControllerTest extends TestCase
             'driver' => 's3', 'key' => 'test', 'secret' => 'test', 'region' => 'us-west-004',
             'bucket' => 'test-bucket', 'throw' => true, 'handler' => $this->handler, 'retries' => 0,
         ]]);
-        Storage::fake('private_docs');
+        $local = Storage::fake('private_docs');
+        config(['filesystems.disks.private_docs.root' => $local->path('')]);
     }
 
     private function failure(int $status, string $code): AwsException
@@ -81,6 +82,15 @@ class SecureFileControllerTest extends TestCase
     {
         $this->handler->append($this->failure(404, 'NoSuchKey'));
         $this->get('/dokumen/lihat/'.self::PATH)->assertNotFound()->assertDontSee('unggah ulang');
+    }
+
+    public function test_missing_remote_key_does_not_create_a_local_directory_on_read_only_hosts(): void
+    {
+        Storage::forgetDisk('private_docs');
+        config(['filesystems.disks.private_docs.root' => __FILE__.'/unavailable']);
+        $this->handler->append($this->failure(404, 'NoSuchKey'));
+
+        $this->get('/dokumen/lihat/'.self::PATH)->assertNotFound();
     }
 
     public function test_storage_errors_are_not_reported_as_missing_files(): void

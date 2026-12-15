@@ -39,6 +39,8 @@ class MutationRevisionFormTest extends TestCase
         $other->file_rapor = 'rejected.pdf';
         $html = $this->renderForm('masuk', $mutasi, [$student, $other]);
 
+        $this->assertStringNotContainsString('max-w-4xl', $html);
+        $this->assertLessThan(strpos($html, 'Dokumen yang tetap digunakan'), strpos($html, 'Kirim Ulang ke Dinas'));
         $this->assertSame(1, substr_count($html, 'type="file"'));
         $this->assertStringContainsString('Dokumen yang tetap digunakan (6)', $html);
         $this->assertLessThan(strpos($html, 'Dokumen yang tetap digunakan'), strpos($html, 'Dokumen yang perlu diperbaiki'));

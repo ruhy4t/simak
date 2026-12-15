@@ -3,7 +3,7 @@
     [$pending, $retained] = collect($documents)->partition('editable');
     $back = route("mutasi.$type.show", $mutasi->id_mutasi);
 @endphp
-<div class="mx-auto max-w-4xl space-y-5 px-3 py-4 sm:px-6 sm:py-6">
+<div class="w-full min-w-0 space-y-5">
     <header class="flex items-center gap-3">
         <a href="{{ $back }}" aria-label="Kembali ke detail pengajuan"
             class="grid size-10 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-sky-50">
@@ -44,24 +44,8 @@
             <p class="rounded-xl bg-sky-50 p-4 text-sm text-sky-900">Tidak ada dokumen yang perlu diunggah ulang. Sesuaikan data pengajuan dengan catatan Dinas.</p>
         @endif
 
-        @if($retained->isNotEmpty())
-            <details class="rounded-xl border border-slate-200 bg-white">
-                <summary class="cursor-pointer p-5 font-semibold text-slate-900">
-                    Dokumen yang tetap digunakan ({{ $retained->count() }})
-                    <span class="mt-1 block text-sm font-normal text-slate-600">Buka untuk melihat berkas. Tidak perlu unggah ulang.</span>
-                </summary>
-                <div class="divide-y divide-slate-100 border-t border-slate-100">
-                    @foreach($retained as $document)
-                        <x-revision-document :document="$document" />
-                    @endforeach
-                </div>
-            </details>
-        @endif
+        {{ $slot }}
 
-        <section class="space-y-3 pt-2">
-            <h2 class="font-semibold text-slate-800">Ubah data jika diminta Dinas</h2>
-            {{ $slot }}
-        </section>
         <div class="flex flex-col-reverse items-stretch gap-3 pt-2 sm:flex-row sm:items-center sm:justify-end">
             <a href="{{ $back }}" class="rounded-xl px-5 py-3 text-center font-medium text-slate-600 hover:bg-slate-100">Batal</a>
             <button type="submit" class="rounded-xl bg-sky-700 px-6 py-3 font-semibold text-white shadow-sm hover:bg-sky-800">
@@ -69,4 +53,18 @@
             </button>
         </div>
     </form>
+
+    @if($retained->isNotEmpty())
+        <details class="rounded-xl border border-slate-200 bg-white">
+            <summary class="cursor-pointer p-5 font-semibold text-slate-900">
+                Dokumen yang tetap digunakan ({{ $retained->count() }})
+                <span class="mt-1 block text-sm font-normal text-slate-600">Berkas ini tidak perlu diunggah ulang.</span>
+            </summary>
+            <div class="divide-y divide-slate-100 border-t border-slate-100">
+                @foreach($retained as $document)
+                    <x-revision-document :document="$document" />
+                @endforeach
+            </div>
+        </details>
+    @endif
 </div>

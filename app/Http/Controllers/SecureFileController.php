@@ -101,11 +101,13 @@ class SecureFileController extends Controller
             }
         }
 
-        // Older documents may still be on private local storage.
-        $local = Storage::disk('private_docs');
-        foreach ($pathsToTry as $key) {
-            if ($local->exists($key)) {
-                return $local->response($key, basename($key), $headers, 'inline');
+        // Opening a local disk would create its root on read-only deployments.
+        if (is_dir(config('filesystems.disks.private_docs.root'))) {
+            $local = Storage::disk('private_docs');
+            foreach ($pathsToTry as $key) {
+                if ($local->exists($key)) {
+                    return $local->response($key, basename($key), $headers, 'inline');
+                }
             }
         }
 
