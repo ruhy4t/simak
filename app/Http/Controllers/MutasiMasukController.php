@@ -1237,6 +1237,16 @@ class MutasiMasukController extends Controller
 
         $siswaList = DB::table('mutasi_masuk_siswa')->where('id_mutasi', $id)->get();
 
+        if (blank($mutasi->provinsi_tujuan ?? null) || blank($mutasi->kabupaten_kota_tujuan ?? null)) {
+            $school = DB::table('satuan_pendidikan')->where('npsn', $mutasi->npsn_sekolah_tujuan)->first(['provinsi', 'kota']);
+            if (blank($mutasi->provinsi_tujuan ?? null)) {
+                $mutasi->provinsi_tujuan = $school->provinsi ?? '';
+            }
+            if (blank($mutasi->kabupaten_kota_tujuan ?? null)) {
+                $mutasi->kabupaten_kota_tujuan = $school->kota ?? '';
+            }
+        }
+
         return view('mutasi.masuk.revision-edit', compact('mutasi', 'siswaList'));
     }
 
@@ -1346,7 +1356,7 @@ class MutasiMasukController extends Controller
 
         if ($mutasi->status === 'Perlu Perbaikan' && ($mutasi->verif_surat_permohonan ?? false)) {
             $rules['file_surat_permohonan'] = 'prohibited';
-        } elseif ($request->hasFile('file_surat_permohonan')) {
+        } elseif ($request->hasFile('file_surat_permohonan') || ($mutasi->status === 'Perlu Perbaikan' && \App\Models\MutasiMasuk::needsLetterReplacement($mutasi))) {
             $rules['file_surat_permohonan'] = 'required|file|mimes:pdf|max:1024';
             $messages['file_surat_permohonan.required'] = 'File Surat Permohonan wajib diunggah.';
             $messages['file_surat_permohonan.mimes'] = 'File Surat Permohonan harus berformat PDF.';
@@ -1356,6 +1366,17 @@ class MutasiMasukController extends Controller
             $messages['file_surat_permohonan.required'] = 'File Surat Permohonan wajib diunggah (karena status sebelumnya Dibatalkan).';
             $messages['file_surat_permohonan.mimes'] = 'File Surat Permohonan harus berformat PDF.';
             $messages['file_surat_permohonan.max'] = 'File Surat Permohonan maksimal 1MB.';
+        }
+
+        if ($mutasi->status === 'Perlu Perbaikan') {
+            foreach (DB::table('mutasi_masuk_siswa')->where('id_mutasi', $id)->get() as $student) {
+                foreach (\App\Models\MutasiMasuk::revisionStudentDocuments($student, false) as $field => $document) {
+                    if (!$document['editable']) continue;
+                    $key = "siswa.{$student->id}.{$field}";
+                    $rules[$key] = 'required|file|mimes:'.($field === 'file_rekam_didik' ? 'pdf,jpg,jpeg,png' : 'pdf').'|max:'.($field === 'file_rapor' ? 2048 : 1024);
+                    $messages[$key.'.required'] = "{$document['label']} untuk {$student->nama_murid} wajib diunggah ulang.";
+                }
+            }
         }
 
         $validator = Validator::make($request->all(), $rules, $messages);
@@ -1374,8 +1395,6 @@ class MutasiMasukController extends Controller
                 'npsn_sekolah_tujuan' => $this->sanitizeNpsn($request->npsn_sekolah_tujuan),
                 'nama_sekolah_tujuan' => $this->sanitize($request->nama_sekolah_tujuan),
                 'alamat_sekolah_tujuan' => $this->sanitize($request->alamat_sekolah_tujuan),
-                'provinsi_tujuan' => $this->sanitize($request->provinsi_tujuan),
-                'kabupaten_kota_tujuan' => $this->sanitize($request->kabupaten_kota_tujuan),
                 'status' => 'Menunggu Verifikasi Dinas', // Reset Status
                 'catatan_berkas' => null, // Clear notes
                 'updated_at' => now(),
@@ -1390,8 +1409,6 @@ class MutasiMasukController extends Controller
                     'npsn_sekolah_tujuan' => ['item' => 'Sekolah Tujuan', 'field' => 'NPSN'],
                     'nama_sekolah_tujuan' => ['item' => 'Sekolah Tujuan', 'field' => 'Nama Sekolah'],
                     'alamat_sekolah_tujuan' => ['item' => 'Sekolah Tujuan', 'field' => 'Alamat'],
-                    'provinsi_tujuan' => ['item' => 'Sekolah Tujuan', 'field' => 'Provinsi'],
-                    'kabupaten_kota_tujuan' => ['item' => 'Sekolah Tujuan', 'field' => 'Kabupaten/Kota'],
                 ]
             );
 

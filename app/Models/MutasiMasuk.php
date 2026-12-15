@@ -70,6 +70,38 @@ class MutasiMasuk extends Model
 
     // ========== HELPERS ==========
 
+    public static function needsLetterReplacement(object $mutasi): bool
+    {
+        return isset($mutasi->verif_surat_permohonan)
+            ? !$mutasi->verif_surat_permohonan
+            : empty($mutasi->file_surat_permohonan) || preg_match('/^\s*-?\s*surat permohonan (?:izin mutasi )?tidak sesuai/im', $mutasi->catatan_berkas ?? '');
+    }
+
+    public static function revisionStudentDocuments(object $student, bool $cancelled): array
+    {
+        $foreign = (bool) ($student->asal_luar_negeri ?? false);
+        $documents = [];
+        foreach ([
+            'surat_pindah' => ['Surat Keterangan Pindah Sekolah', !$foreign],
+            'surat_dapodik' => ['Surat Keterangan Pindah Dapodik', !$foreign],
+            'rekomendasi' => ['Surat Rekomendasi (Dinas/Kemenag)', !$foreign],
+            'ijazah_sd' => ['Ijazah SD/Sederajat', true],
+            'rapor' => ['Rapor Terakhir', true],
+            'surat_penyaluran' => ['Surat Penyaluran Pendidikan', $foreign],
+            'rekam_didik' => ['Rekam Didik', !$foreign],
+        ] as $key => [$label, $applicable]) {
+            $path = $student->{'file_'.$key} ?? null;
+            if (!$applicable && !$path) continue;
+            $status = $student->{'verif_'.$key} ?? null;
+            $documents['file_'.$key] = [
+                'name' => "siswa[{$student->id}][file_{$key}]", 'label' => $label, 'path' => $path,
+                'approved' => (bool) $status,
+                'editable' => $cancelled || in_array($status, [0, '0', false], true) || ($status === null && !$path),
+            ];
+        }
+        return $documents;
+    }
+
     public function getStatusBadgeClass(): string
     {
         return match ($this->status) {

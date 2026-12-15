@@ -53,6 +53,8 @@ class MutationRevisionFormTest extends TestCase
         $this->assertStringContainsString('Lolos verifikasi, tetap digunakan', $html);
         $this->assertStringContainsString('name="siswa[1][nama_murid]"', $html);
         $this->assertStringContainsString('name="siswa[2][file_rapor]"', $html);
+        $this->assertMatchesRegularExpression('/<input\b[^>]*name="siswa\[2\]\[file_rapor\]"[^>]*\brequired\b/', $html);
+        $this->assertStringNotContainsString('sticky bottom-6', $html);
         foreach (['letter.pdf', 'placement.pdf', 'report.pdf', 'rejected.pdf'] as $path) {
             $this->assertStringContainsString($path, $html);
         }
@@ -63,6 +65,7 @@ class MutationRevisionFormTest extends TestCase
         $html = $this->renderForm('masuk', $mutasi, [$student, $other]);
         $this->assertSame(2, substr_count($html, 'type="file"'));
         $this->assertStringContainsString('name="file_surat_permohonan"', $html);
+        $this->assertMatchesRegularExpression('/<input\b[^>]*name="file_surat_permohonan"[^>]*\brequired\b/', $html);
     }
 
     public function test_outgoing_approved_files_can_be_viewed_without_upload_controls(): void

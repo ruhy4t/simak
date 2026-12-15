@@ -664,6 +664,26 @@ class MutationDraftWorkflowTest extends TestCase
         }
     }
 
+    public function test_incoming_revision_loads_school_region_without_replacing_submission_address(): void
+    {
+        Auth::user()->role = 'Dinas';
+        (require database_path('migrations/2024_01_01_000004_create_mutasi_masuk_siswa_table.php'))->up();
+        DB::table('satuan_pendidikan')->insert([
+            'npsn' => '12345678', 'nama' => 'Sekolah Uji', 'alamat_lengkap' => 'Alamat master',
+            'provinsi' => 'Jawa Barat', 'kota' => 'Kota Bogor',
+        ]);
+        DB::table('mutasi_masuk')->insert([
+            'id_mutasi' => 'MM1', 'tanggal_pengajuan' => '2026-01-01', 'nomor_surat' => '1',
+            'tanggal_surat' => '2026-01-01', 'npsn_sekolah_tujuan' => '12345678',
+            'nama_sekolah_tujuan' => 'Sekolah Uji', 'alamat_sekolah_tujuan' => 'Alamat pengajuan',
+            'status' => 'Perlu Perbaikan', 'pengusul' => Auth::user()->username,
+        ]);
+        $record = app(MutasiMasukController::class)->revisionEdit('MM1')->getData()['mutasi'];
+        $this->assertSame('Jawa Barat', $record->provinsi_tujuan);
+        $this->assertSame('Kota Bogor', $record->kabupaten_kota_tujuan);
+        $this->assertSame('Alamat pengajuan', $record->alamat_sekolah_tujuan);
+    }
+
     public function test_incoming_draft_files_can_be_uploaded_without_resending_student_fields(): void
     {
         (require database_path('migrations/2024_01_01_000004_create_mutasi_masuk_siswa_table.php'))->up();

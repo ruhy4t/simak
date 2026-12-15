@@ -4,43 +4,8 @@
 
 @section('content')
     @php
-        $canReplaceLetter = $mutasi->status === 'Dibatalkan'
-            || (isset($mutasi->verif_surat_permohonan)
-                ? !$mutasi->verif_surat_permohonan
-                : empty($mutasi->file_surat_permohonan)
-                    || preg_match('/^\s*-?\s*surat permohonan (?:izin mutasi )?tidak sesuai/im', $mutasi->catatan_berkas ?? ''));
-        $documents = [[
-            'name' => 'file_surat_permohonan', 'label' => 'Surat Permohonan', 'max' => 1, 'student_id' => null,
-            'path' => $mutasi->file_surat_permohonan, 'editable' => $canReplaceLetter,
-            'approved' => (bool) ($mutasi->verif_surat_permohonan ?? false),
-        ]];
-
-        foreach ($siswaList as $siswa) {
-            $foreign = $siswa->asal_luar_negeri == 1;
-            $requirements = [
-                'surat_pindah' => ['Surat Keterangan Pindah Sekolah', !$foreign],
-                'surat_dapodik' => ['Surat Keterangan Pindah Dapodik', !$foreign],
-                'rekomendasi' => ['Surat Rekomendasi (Dinas/Kemenag)', !$foreign],
-                'ijazah_sd' => ['Ijazah SD/Sederajat', true],
-                'rapor' => ['Rapor Terakhir', true],
-                'surat_penyaluran' => ['Surat Penyaluran Pendidikan', $foreign],
-                'rekam_didik' => ['Rekam Didik', !$foreign],
-            ];
-            foreach ($requirements as $key => [$label, $required]) {
-                $path = $siswa->{'file_'.$key} ?? null;
-                if (!$path && !$required) {
-                    continue;
-                }
-                $status = $siswa->{'verif_'.$key} ?? null;
-                $documents[] = [
-                    'name' => "siswa[{$siswa->id}][file_{$key}]", 'label' => $label,
-                    'student' => $siswa->nama_murid, 'student_id' => $siswa->id, 'path' => $path, 'approved' => (bool) $status,
-            'editable' => $mutasi->status === 'Dibatalkan'
-                        || in_array($status, [0, '0', false], true)
-                        || ($status === null && !$path),
-                ];
-            }
-        }
+        $cancelled = $mutasi->status === 'Dibatalkan';
+        $canReplaceLetter = $cancelled || \App\Models\MutasiMasuk::needsLetterReplacement($mutasi);
     @endphp
 
     <div class="space-y-8 animate-fade-in-up" x-data="{ activeDoc: null }">
@@ -122,14 +87,14 @@
                     <!-- Optional Prov/City for Manual Input -->
                     <div>
                         <label class="block text-sm font-semibold text-slate-700 mb-2">Provinsi Tujuan</label>
-                        <input type="text" name="provinsi_tujuan" id="provinsi_tujuan_input"
-                            value="{{ old('provinsi_tujuan', $mutasi->provinsi_tujuan ?? '') }}"
+                        <input type="text" readonly id="provinsi_tujuan_input"
+                            value="{{ $mutasi->provinsi_tujuan ?? '' }}"
                             class="w-full px-4 py-2.5 bg-slate-50 border-0 rounded-xl focus:ring-2 focus:ring-sky-100 focus:bg-white transition text-slate-900">
                     </div>
                     <div>
                         <label class="block text-sm font-semibold text-slate-700 mb-2">Kabupaten/Kota Tujuan</label>
-                        <input type="text" name="kabupaten_kota_tujuan" id="kabupaten_kota_tujuan_input"
-                            value="{{ old('kabupaten_kota_tujuan', $mutasi->kabupaten_kota_tujuan ?? '') }}"
+                        <input type="text" readonly id="kabupaten_kota_tujuan_input"
+                            value="{{ $mutasi->kabupaten_kota_tujuan ?? '' }}"
                             class="w-full px-4 py-2.5 bg-slate-50 border-0 rounded-xl focus:ring-2 focus:ring-sky-100 focus:bg-white transition text-slate-900">
                     </div>
 
@@ -142,9 +107,9 @@
                     @endif
                     @if($canReplaceLetter)
                         <div class="md:col-span-2">
-                            <label class="block text-sm font-semibold text-slate-700 mb-2">Surat Permohonan {{ $mutasi->file_surat_permohonan ? '(unggah jika perlu diganti)' : '(wajib diunggah)' }}</label>
-                            <input type="file" name="file_surat_permohonan" accept="application/pdf" @if($mutasi->status === 'Dibatalkan' || !$mutasi->file_surat_permohonan) required @endif class="w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-sky-50 file:text-sky-700 hover:file:bg-sky-100">
-                            <p class="text-xs text-slate-500 mt-1">Maksimal 1 MB. Kosongkan jika berkas lama tidak perlu diganti.</p>
+                            <label for="revision-letter" class="block text-sm font-semibold text-slate-700 mb-2">Surat Permohonan (wajib diunggah)</label>
+                            <input type="file" id="revision-letter" name="file_surat_permohonan" accept="application/pdf" required class="w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-sky-50 file:text-sky-700 hover:file:bg-sky-100">
+                            <p class="text-xs text-slate-500 mt-1">Maksimal 1 MB.</p>
                         </div>
                     @endif
                 </div>
@@ -217,12 +182,11 @@
                         <div class="mt-6 border-t pt-4">
                             <h4 class="text-sm font-semibold text-gray-900 mb-3">Dokumen Pendukung</h4>
                             <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                                @foreach($documents as $document)
-                                    @if(($document['student_id'] ?? null) === $siswa->id)
+                                @foreach(\App\Models\MutasiMasuk::revisionStudentDocuments($siswa, $cancelled) as $field => $document)
                                         <div class="p-4 {{ $document['editable'] ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200' }} rounded-xl border">
                                             <label class="block text-xs font-bold uppercase tracking-wide text-slate-800 mb-2">{{ $document['label'] }}</label>
                                             @if($document['editable'])
-                                                <input type="file" name="{{ $document['name'] }}" accept="{{ $document['name'] === "siswa[{$siswa->id}][file_rekam_didik]" ? 'application/pdf,image/jpeg,image/png' : 'application/pdf' }}" @if(!$document['path'] && in_array($document['label'], ['Ijazah SD/Sederajat', 'Rapor Terakhir']) && $mutasi->status === 'Dibatalkan') required @endif class="block w-full text-xs text-slate-500 file:mr-2 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-amber-100 file:text-amber-700">
+                                                <input type="file" name="{{ $document['name'] }}" accept="{{ $field === 'file_rekam_didik' ? 'application/pdf,image/jpeg,image/png' : 'application/pdf' }}" @required(!$cancelled || (!$document['path'] && in_array($field, ['file_ijazah_sd', 'file_rapor']))) class="block w-full text-xs text-slate-500 file:mr-2 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-amber-100 file:text-amber-700">
                                                 @if($document['path'])<div class="mt-2 flex gap-3"><button type="button" class="text-xs text-sky-700 underline" @click="activeDoc = activeDoc === '{{ $document['path'] }}' ? null : '{{ $document['path'] }}'">Lihat berkas saat ini</button><a class="text-xs text-sky-700 underline" href="{{ route('dokumen.view', ['path' => $document['path']]) }}" target="_blank" rel="noopener">Buka di tab baru</a></div>@endif
                                             @else
                                                 <p class="text-sm font-medium text-emerald-700">{{ $document['approved'] ? 'Lolos verifikasi, tetap digunakan' : 'Tidak perlu diunggah ulang' }}</p>
@@ -230,7 +194,6 @@
                                             @endif
                                             @if($document['path'])<iframe x-show="activeDoc === '{{ $document['path'] }}'" title="Pratinjau {{ $document['label'] }}" src="{{ route('dokumen.view', ['path' => $document['path']]) }}" class="mt-3 w-full h-80 border rounded-lg"></iframe>@endif
                                         </div>
-                                    @endif
                                 @endforeach
                             </div>
                         </div>
@@ -239,10 +202,10 @@
                 </div>
             </div>
 
-            <div class="flex justify-end gap-3 sticky bottom-6 z-10 w-full">
+            <div class="flex justify-end gap-3 w-full">
                 <div class="flex gap-4 bg-white/80 backdrop-blur-md p-2 rounded-2xl shadow-xl border border-slate-200/50">
                     <a href="{{ route('mutasi.masuk.show', $mutasi->id_mutasi) }}" class="px-6 py-3 bg-white border border-slate-300 shadow-xs hover:bg-slate-50 text-slate-700 rounded-xl transition font-medium">Batal</a>
-                    <button type="submit" class="px-6 py-3 bg-blue-600 shadow-lg shadow-blue-500/20 hover:bg-blue-700 text-white rounded-xl transition font-bold flex items-center"><i class="bi bi-check-lg mr-2"></i>Simpan Perubahan &amp; Kirim Ulang</button>
+                    <button type="submit" id="revision-submit" class="px-6 py-3 bg-blue-600 shadow-lg shadow-blue-500/20 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl transition font-bold flex items-center"><i class="bi bi-check-lg mr-2"></i>Simpan Perubahan &amp; Kirim Ulang</button>
                 </div>
             </div>
         </form>
@@ -251,6 +214,12 @@
 @push('scripts')
         <script src="{{ asset('js/mutasi-masuk.js') }}?v={{ config('app.asset_version') }}"></script>
         <script>
+            const revisionSubmit = document.getElementById('revision-submit');
+            const requiredFiles = [...revisionSubmit.form.querySelectorAll('input[type=file][required]')];
+            const updateSubmit = () => { revisionSubmit.disabled = requiredFiles.some(input => !input.files.length); };
+            revisionSubmit.form.addEventListener('change', updateSubmit);
+            window.addEventListener('pageshow', updateSubmit);
+            updateSubmit();
             const studentPicker = document.getElementById('revision-students');
             if (studentPicker) {
                 const buttons = studentPicker.querySelectorAll('button');
