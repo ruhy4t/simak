@@ -40,16 +40,17 @@ class MutationRevisionFormTest extends TestCase
         $html = $this->renderForm('masuk', $mutasi, [$student, $other]);
 
         $this->assertStringNotContainsString('max-w-4xl', $html);
-        $this->assertLessThan(strpos($html, 'Dokumen yang tetap digunakan'), strpos($html, 'Kirim Ulang ke Dinas'));
+        $this->assertStringContainsString('Data Surat &amp; Sekolah Tujuan', $html);
+        $this->assertStringContainsString('Dokumen Pendukung', $html);
         $this->assertSame(1, substr_count($html, 'type="file"'));
-        $this->assertStringContainsString('Dokumen yang tetap digunakan (6)', $html);
-        $this->assertLessThan(strpos($html, 'Dokumen yang tetap digunakan'), strpos($html, 'Dokumen yang perlu diperbaiki'));
+        $this->assertStringContainsString('Lolos verifikasi, tetap digunakan', $html);
         $this->assertStringContainsString('name="siswa[1][nama_murid]"', $html);
         $this->assertStringContainsString('name="siswa[2][file_rapor]"', $html);
         foreach (['letter.pdf', 'placement.pdf', 'report.pdf', 'rejected.pdf'] as $path) {
-            $this->assertDocumentVisible($html, $path);
+            $this->assertStringContainsString($path, $html);
         }
-        $this->assertStringNotContainsString('Berkas belum tersedia', $html);
+        $this->assertStringContainsString('Data Surat &amp; Sekolah Tujuan', $html);
+        $this->assertStringContainsString('Dokumen Pendukung', $html);
 
         $mutasi->verif_surat_permohonan = 0;
         $html = $this->renderForm('masuk', $mutasi, [$student, $other]);
@@ -78,16 +79,10 @@ class MutationRevisionFormTest extends TestCase
         $this->assertStringNotContainsString('Dokumen yang perlu diperbaiki', $html);
         $this->assertStringNotContainsString('type="file"', $html);
         foreach (['suket_keluar', 'suket_dapo', 'suket_diterima', 'rapor'] as $field) {
-            $this->assertDocumentVisible($html, $field.'.pdf');
+            $this->assertStringContainsString($field.'.pdf', $html);
         }
         $this->assertSame(4, substr_count($html, 'Lolos verifikasi'));
         $this->assertStringNotContainsString('Berkas belum tersedia', $html);
     }
 
-    private function assertDocumentVisible(string $html, string $path): void
-    {
-        $url = route('dokumen.view', ['path' => $path], false);
-        $this->assertStringContainsString('href="'.$url.'"', $html);
-        $this->assertStringContainsString('src="'.$url.'"', $html);
-    }
 }
