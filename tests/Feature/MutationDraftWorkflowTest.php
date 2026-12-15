@@ -687,8 +687,8 @@ class MutationDraftWorkflowTest extends TestCase
     public function test_incoming_draft_files_can_be_uploaded_without_resending_student_fields(): void
     {
         (require database_path('migrations/2024_01_01_000004_create_mutasi_masuk_siswa_table.php'))->up();
-        (require database_path('2026_01_23_061500_add_checklist_files_to_mutasi_masuk_siswa_table.php'))->up();
-        (require database_path('2026_09_07_000001_allow_nullable_nisn_for_incoming_students.php'))->up();
+        (require database_path('migrations/2026_01_23_061500_add_checklist_files_to_mutasi_masuk_siswa_table.php'))->up();
+        (require database_path('migrations/2026_09_07_000001_allow_nullable_nisn_for_incoming_students.php'))->up();
         Storage::fake('private_docs');
 
         $controller = app(MutasiMasukController::class);
