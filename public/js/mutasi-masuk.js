@@ -2238,11 +2238,23 @@
 
                 // Execute Sequential Uploads
                 let successCount = 0;
+                const baseFormData = buildBaseFormData();
+                const studentResponse = await fetch(API.addStudent(draftId), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-TOKEN': CSRF_TOKEN, 'Accept': 'application/json' },
+                    body: baseFormData
+                });
+                if (!studentResponse.ok) {
+                    throw new Error(await readErrorMessage(studentResponse) || 'Gagal menyimpan data murid');
+                }
+
                 for (let i = 0; i < filesToSend.length; i++) {
                     const fileItem = filesToSend[i];
                     showSaveIndicator(`Mengupload file ${i + 1}/${filesToSend.length} (${(fileItem.file.size / 1024 / 1024).toFixed(1)} MB)...`);
 
-                    const fd = buildBaseFormData();
+                    const fd = new FormData();
+                    fd.append('student_index', index);
+                    fd.append('files_only', '1');
                     fd.append(fileItem.field, fileItem.file);
 
                     const response = await fetch(API.addStudent(draftId), {

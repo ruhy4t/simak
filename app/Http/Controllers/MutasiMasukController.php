@@ -1841,6 +1841,69 @@ class MutasiMasukController extends Controller
             ]);
         }
 
+        if ($request->boolean('files_only')) {
+            $fileOnlyValidator = Validator::make($request->all(), [
+                'student_index' => 'required|integer|min:0|max:19',
+            ]);
+            foreach (['file_surat_pindah', 'file_surat_dapodik', 'file_rekomendasi', 'file_ijazah_sd', 'file_surat_penyaluran'] as $field) {
+                $fileOnlyValidator->addRules([$field => 'sometimes|file|mimes:pdf|max:1024']);
+            }
+            $fileOnlyValidator->addRules(['file_rapor' => 'sometimes|file|mimes:pdf|max:2048']);
+            $fileOnlyValidator->addRules(['file_rekam_didik' => 'sometimes|file|mimes:pdf,jpg,jpeg,png|max:1024']);
+
+            if ($fileOnlyValidator->fails()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'File murid tidak valid.',
+                    'errors' => $fileOnlyValidator->errors(),
+                ], 422);
+            }
+
+            $studentIndex = (int) $request->input('student_index');
+            $student = DB::table('mutasi_masuk_siswa')
+                ->where('id_mutasi', $id)
+                ->orderBy('id')
+                ->offset($studentIndex)
+                ->first();
+            if (!$student) {
+                return response()->json(['success' => false, 'message' => 'Data murid draft tidak ditemukan.'], 404);
+            }
+
+            $fileFields = [
+                'file_surat_pindah', 'file_surat_dapodik', 'file_rekomendasi',
+                'file_ijazah_sd', 'file_rapor', 'file_surat_penyaluran', 'file_rekam_didik',
+            ];
+            $updates = ['updated_at' => now()];
+            $uploadPathKey = $this->fileUploadService->getDateBasedPath('masuk');
+            $destDisk = $this->fileUploadService->isCloudStorage() ? 'b2' : 'private_docs';
+
+            foreach ($fileFields as $field) {
+                if (!$request->hasFile($field)) {
+                    continue;
+                }
+                $file = $request->file($field);
+                if ($field === 'file_rekam_didik' && in_array($file->getMimeType(), ['image/jpeg', 'image/png'], true)) {
+                    $updates[$field] = $this->fileUploadService->uploadImage($file, $id, "s{$student->id}_{$field}", $uploadPathKey);
+                } else {
+                    $updates[$field] = $this->fileUploadService->uploadPdf($file, $id, "s{$student->id}_{$field}", $uploadPathKey);
+                }
+                if (!empty($student->$field)) {
+                    try {
+                        Storage::disk($destDisk)->delete($student->$field);
+                    } catch (\Exception $e) {
+                        Log::warning("Failed to delete replaced draft file {$student->$field}: " . $e->getMessage());
+                    }
+                }
+            }
+
+            if (count($updates) === 1) {
+                return response()->json(['success' => false, 'message' => 'Tidak ada file untuk disimpan.'], 422);
+            }
+            DB::table('mutasi_masuk_siswa')->where('id', $student->id)->update($updates);
+
+            return response()->json(['success' => true, 'message' => 'File murid berhasil disimpan.']);
+        }
+
         $studentRules = [
             'student_index' => 'required|integer|min:0|max:19',
             'nama_murid' => 'required|string|max:100',

@@ -664,6 +664,43 @@ class MutationDraftWorkflowTest extends TestCase
         }
     }
 
+    public function test_incoming_draft_files_can_be_uploaded_without_resending_student_fields(): void
+    {
+        (require database_path('migrations/2024_01_01_000004_create_mutasi_masuk_siswa_table.php'))->up();
+        (require database_path('2026_01_23_061500_add_checklist_files_to_mutasi_masuk_siswa_table.php'))->up();
+        (require database_path('2026_09_07_000001_allow_nullable_nisn_for_incoming_students.php'))->up();
+        Storage::fake('private_docs');
+
+        $controller = app(MutasiMasukController::class);
+        $draft = $controller->createDraft($this->jsonRequest('/mutasi-masuk/draft', [
+            'jumlah_siswa' => 1,
+            'npsn_sekolah_tujuan' => '12345678',
+            'nama_sekolah_tujuan' => 'SMP Pengujian',
+            'alamat_sekolah_tujuan' => 'Kota Bogor',
+        ]));
+        $id = $draft->getData(true)['id_mutasi'];
+        $student = [
+            'student_index' => 0, 'nama_murid' => 'Murid Uji', 'nisn' => '0012345678',
+            'tempat_lahir' => 'Bogor', 'tanggal_lahir' => '2012-01-02', 'jenis_kelamin' => 'L',
+            'kelas' => 'VII', 'tanggal_diterima' => '2026-08-01', 'nama_sekolah_asal' => 'SD Uji',
+            'alamat_sekolah_asal' => 'Bogor', 'provinsi_asal' => 'Jawa Barat', 'kabupaten_kota_asal' => 'Bogor',
+        ];
+        $saved = $controller->addStudentToDraft($this->jsonRequest('/mutasi-masuk/draft/'.$id.'/siswa', $student), $id);
+        $this->assertSame(200, $saved->getStatusCode(), json_encode($saved->getData(true)));
+
+        $fileRequest = Request::create('/mutasi-masuk/draft/'.$id.'/siswa', 'POST', [
+            'student_index' => 0, 'files_only' => '1',
+        ], [], ['file_surat_pindah' => UploadedFile::fake()->create('surat.pdf', 10, 'application/pdf')]);
+        $fileRequest->setUserResolver(fn () => Auth::user());
+        $response = $controller->addStudentToDraft($fileRequest, $id);
+
+        $this->assertSame(200, $response->getStatusCode(), json_encode($response->getData(true)));
+        $this->assertDatabaseHas('mutasi_masuk_siswa', [
+            'id_mutasi' => $id, 'nama_murid' => 'Murid Uji', 'nisn' => '0012345678',
+        ]);
+        $this->assertNotEmpty(DB::table('mutasi_masuk_siswa')->where('id_mutasi', $id)->value('file_surat_pindah'));
+    }
+
     public function test_incoming_student_draft_reports_every_missing_required_field(): void
     {
         $draftResponse = app(MutasiMasukController::class)->createDraft(
