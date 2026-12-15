@@ -303,10 +303,14 @@
                                                     </div>
 
                                                     @if($siswa->$field ?? null)
-                                                        <div x-show="activeDoc === '{{ "siswa_{$siswa->id}_{$field}" }}'" x-transition class="mt-2 border rounded-lg overflow-hidden shadow-xs">
-                                                            <iframe loading="lazy" title="Pratinjau dokumen murid" src="{{ route('dokumen.view', ['path' => $siswa->$field]) }}"
+                                                        <div x-data="revisionDocumentPreview" x-show="activeDoc === '{{ "siswa_{$siswa->id}_{$field}" }}'" x-transition class="mt-2 border rounded-lg overflow-hidden shadow-xs">
+                                                            <iframe x-show="!previewFailed" loading="lazy" title="Pratinjau dokumen murid" src="{{ route('dokumen.view', ['path' => $siswa->$field]) }}"
+                                                                @load="inspect($el)"
                                                                 class="w-full bg-slate-100 h-80"></iframe>
-                                                            <a href="{{ route('dokumen.view', ['path' => $siswa->$field]) }}" target="_blank"
+                                                            <div x-cloak x-show="previewFailed" class="p-4 bg-amber-50 text-amber-800 text-sm" role="alert">
+                                                                Dokumen lama tidak ditemukan di penyimpanan. Pastikan file pengganti sudah dipilih sebelum mengirim ulang perbaikan.
+                                                            </div>
+                                                            <a x-show="!previewFailed" href="{{ route('dokumen.view', ['path' => $siswa->$field]) }}" target="_blank" rel="noopener"
                                                             class="block text-center py-2 bg-slate-50 text-sky-600 text-xs font-medium hover:bg-slate-100 transition border-t border-slate-200">
                                                                 <i class="bi bi-box-arrow-up-right mr-1"></i> Buka Layar Penuh
                                                             </a>

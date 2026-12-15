@@ -1,4 +1,17 @@
 export function registerAlpineComponents(Alpine) {
+    Alpine.data('revisionDocumentPreview', () => ({
+        previewFailed: false,
+
+        inspect(frame) {
+            try {
+                const body = frame.contentDocument?.body?.innerText || '';
+                this.previewFailed = /404\s*\|\s*NOT FOUND|file tidak ditemukan|not found/i.test(body);
+            } catch {
+                this.previewFailed = false;
+            }
+        },
+    }));
+
     Alpine.data('outgoingVerification', (initialDoc = null) => ({
         activeDoc: initialDoc,
         loadedDocs: initialDoc ? { [initialDoc]: true } : {},
