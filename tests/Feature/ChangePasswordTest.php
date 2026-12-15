@@ -48,6 +48,8 @@ class ChangePasswordTest extends TestCase
 
         $this->assertTrue(Hash::check('NewPassword123!', $user->fresh()->password));
         $this->assertFalse($user->fresh()->must_change_password);
+
+        $this->assertTrue(Hash::check('NewPassword123!', $user->fresh()->password));
     }
 
     public function test_reset_password_accepts_latest_temporary_password(): void
@@ -85,6 +87,20 @@ class ChangePasswordTest extends TestCase
 
         $this->assertTrue(Hash::check('Temporary45@', $user->fresh()->password));
         $this->assertTrue($user->fresh()->must_change_password);
+    }
+
+    public function test_password_requirements_are_explained_when_new_password_is_too_short(): void
+    {
+        $user = $this->createUser('Temporary45@');
+
+        $this->actingAs($user)->post('/password/update', [
+            'current_password' => 'Temporary45@',
+            'password' => 'Ab1',
+            'password_confirmation' => 'Ab1',
+        ])->assertSessionHasErrors('password')
+            ->assertSessionHasErrors(['password' => 'Password baru minimal 8 karakter.']);
+
+        $this->assertTrue(Hash::check('Temporary45@', $user->fresh()->password));
     }
 
     private function createUser(string $password, bool $mustChangePassword = true): User

@@ -55,6 +55,9 @@ class ProfileController extends Controller
                 'regex:/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).+$/',
             ],
         ], [
+            'current_password.required' => 'Password lama wajib diisi.',
+            'password.required' => 'Password baru wajib diisi.',
+            'password.confirmed' => 'Konfirmasi password baru tidak sama.',
             'password.regex' => 'Password harus mengandung huruf besar, huruf kecil, angka, dan minimal 1 karakter khusus.',
             'password.min' => 'Password minimal 8 karakter.',
         ]);
@@ -64,9 +67,9 @@ class ProfileController extends Controller
             return back()->withErrors(['current_password' => 'Password lama tidak sesuai.']);
         }
 
-        $user->update([
+        $user->forceFill([
             'password' => Hash::make($request->password),
-        ]);
+        ])->saveOrFail();
 
         AuditLog::log('PASSWORD_CHANGED', $user->username);
 

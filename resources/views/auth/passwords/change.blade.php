@@ -23,6 +23,19 @@
                         <p class="text-sm text-yellow-800">{{ session('warning') }}</p>
                     </div>
                 @endif
+                @if($errors->any())
+                    <div class="mb-4 bg-red-50 border border-red-200 rounded-lg p-4" role="alert" aria-live="polite">
+                        <p class="text-sm font-medium text-red-800">Password belum diubah. Periksa kembali:</p>
+                        <ul class="mt-2 list-disc list-inside text-sm text-red-700">
+                            @foreach($errors->all() as $error)
+                                <li>{{ $error }}</li>
+                            @endforeach
+                        </ul>
+                    </div>
+                @endif
+                @if(session('status'))
+                    <div class="mb-4 bg-green-50 border border-green-200 rounded-lg p-4 text-sm text-green-800" role="status">{{ session('status') }}</div>
+                @endif
 
                 <form action="{{ route('password.update') }}" method="POST" class="space-y-4">
                     @csrf
@@ -48,9 +61,9 @@
                     <div class="border-t border-gray-100 my-4"></div>
 
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-1">Password Baru</label>
+                        <label for="password" class="block text-sm font-medium text-gray-700 mb-1">Password Baru</label>
                         <div class="relative" x-data="{ show: false }">
-                            <input type="password" :type="show ? 'text' : 'password'" name="password" required minlength="8" autocomplete="new-password"
+                            <input type="password" :type="show ? 'text' : 'password'" id="password" name="password" required minlength="8" autocomplete="new-password" aria-describedby="password-help"
                                 class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary-100 focus:border-primary-500 outline-hidden pr-10">
                             <button type="button" @click="show = !show"
                                 class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700 focus:outline-hidden z-10 transition-colors cursor-pointer">
@@ -60,9 +73,9 @@
                     </div>
 
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-1">Konfirmasi Password Baru</label>
+                        <label for="password_confirmation" class="block text-sm font-medium text-gray-700 mb-1">Konfirmasi Password Baru</label>
                         <div class="relative" x-data="{ show: false }">
-                            <input type="password" :type="show ? 'text' : 'password'" name="password_confirmation" required minlength="8" autocomplete="new-password"
+                            <input type="password" :type="show ? 'text' : 'password'" id="password_confirmation" name="password_confirmation" required minlength="8" autocomplete="new-password"
                                 class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary-100 focus:border-primary-500 outline-hidden pr-10">
                             <button type="button" @click="show = !show"
                                 class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700 focus:outline-hidden z-10 transition-colors cursor-pointer">
@@ -74,7 +87,7 @@
                         @enderror
                         <p class="text-xs text-gray-500 mt-2">
                             <i class="bi bi-info-circle mr-1"></i>
-                            Minimal 8 karakter, mengandung huruf dan angka.
+                            <span id="password-help">Minimal 8 karakter, mengandung huruf dan angka. Konfirmasi harus sama persis.</span>
                         </p>
                     </div>
 

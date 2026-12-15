@@ -25,6 +25,13 @@ class ChangePasswordController extends Controller
         $request->validate([
             'current_password' => 'required',
             'password' => ['required', 'confirmed', Password::min(8)->letters()->numbers()],
+        ], [
+            'current_password.required' => 'Password saat ini wajib diisi.',
+            'password.required' => 'Password baru wajib diisi.',
+            'password.confirmed' => 'Konfirmasi password baru tidak sama.',
+            'password.min' => 'Password baru minimal 8 karakter.',
+            'password.letters' => 'Password baru harus mengandung huruf.',
+            'password.numbers' => 'Password baru harus mengandung angka.',
         ]);
 
         $user = Auth::user();
@@ -38,7 +45,7 @@ class ChangePasswordController extends Controller
         $user->forceFill([
             'password' => Hash::make($request->password),
             'must_change_password' => false,
-        ])->save();
+        ])->saveOrFail();
 
         return redirect()->route('dashboard')->with('status', 'Password berhasil diubah!');
     }
