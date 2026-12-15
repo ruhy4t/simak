@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use Aws\Exception\AwsException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
+use League\Flysystem\UnableToReadFile;
 
 class SecureFileController extends Controller
 {
@@ -43,49 +45,12 @@ class SecureFileController extends Controller
             abort(400, 'Format file tidak didukung.');
         }
 
-        $disk = $this->getDisk();
+        $this->authorizeFileAccess($path);
 
-        // Try multiple path variations for backward compatibility
-        $pathsToTry = [
-            $path,
-            ltrim($path, '/'),
-        ];
-
-        // Handle legacy 'dokumen/' prefix
+        $pathsToTry = [$path];
         if (str_starts_with($path, 'dokumen/')) {
-            $pathsToTry[] = substr($path, 8); // Remove 'dokumen/' prefix
+            $pathsToTry[] = substr($path, 8);
         }
-
-        $foundPath = null;
-
-        foreach (array_unique($pathsToTry) as $tryPath) {
-            if (Storage::disk($disk)->exists($tryPath)) {
-                $foundPath = $tryPath;
-                break;
-            }
-        }
-
-        // If still not found and we're in production, fall back to local for debugging
-        if (!$foundPath && $disk === 'b2') {
-            // Try local storage as fallback (for files not yet migrated)
-            $localPath = storage_path('app/dokumen_rahasia/' . ltrim($path, '/'));
-            if (file_exists($localPath)) {
-                Log::warning("File found in local storage but not in B2: {$path}");
-                return $this->serveLocalFile($localPath, $path);
-            }
-        }
-
-        if (!$foundPath) {
-            Log::warning("File not found in any storage: {$path}");
-            return response('Berkas tidak ditemukan. Untuk pengajuan yang perlu perbaikan, unggah ulang berkas melalui formulir perbaikan.', 404, [
-                'Content-Type' => 'text/plain; charset=UTF-8',
-                'Cache-Control' => 'private, no-store',
-            ]);
-        }
-
-        $this->authorizeFileAccess($foundPath);
-
-        $extension = strtolower(pathinfo($foundPath, PATHINFO_EXTENSION));
 
         $mimeType = match ($extension) {
             'pdf' => 'application/pdf',
@@ -95,37 +60,60 @@ class SecureFileController extends Controller
             default => 'application/octet-stream',
         };
 
-        return Storage::disk($disk)->response($foundPath, basename($foundPath), [
+        $headers = [
             'Content-Type' => $mimeType,
             'Cache-Control' => 'private, no-store, no-cache, must-revalidate, max-age=0',
             'Pragma' => 'no-cache',
             'X-Content-Type-Options' => 'nosniff',
-        ], 'inline');
-    }
+        ];
 
-    /**
-     * Serve a local file (fallback for development or unmigrated files)
-     */
-    protected function serveLocalFile(string $fullPath, string $originalPath)
-    {
-        $this->authorizeFileAccess(ltrim(str_replace('\\', '/', $originalPath), '/'));
+        if ($this->getDisk() === 'b2') {
+            foreach ($pathsToTry as $key) {
+                try {
+                    // Read once: exists() and response() would issue separate metadata requests.
+                    $stream = Storage::disk('b2')->readStream($key);
+                } catch (UnableToReadFile $error) {
+                    $cause = $error->getPrevious();
+                    if ($cause instanceof AwsException && $cause->getStatusCode() === 404
+                        && in_array($cause->getAwsErrorCode(), ['NoSuchKey', 'NotFound'], true)) {
+                        continue;
+                    }
 
-        $extension = strtolower(pathinfo($fullPath, PATHINFO_EXTENSION));
+                    Log::error('B2 document read failed', [
+                        'path' => $key,
+                        'status' => $cause instanceof AwsException ? $cause->getStatusCode() : null,
+                        'code' => $cause instanceof AwsException ? $cause->getAwsErrorCode() : get_debug_type($cause),
+                    ]);
 
-        $mimeType = match ($extension) {
-            'pdf' => 'application/pdf',
-            'webp' => 'image/webp',
-            'jpg', 'jpeg' => 'image/jpeg',
-            'png' => 'image/png',
-            default => 'application/octet-stream',
-        };
+                    return response('Berkas belum dapat diakses. Coba lagi nanti.', 503, [
+                        'Content-Type' => 'text/plain; charset=UTF-8',
+                        'Cache-Control' => 'private, no-store',
+                    ]);
+                }
 
-        return response()->file($fullPath, [
-            'Content-Type' => $mimeType,
-            'Content-Disposition' => 'inline; filename="' . basename($originalPath) . '"',
-            'Cache-Control' => 'no-store, no-cache, must-revalidate, max-age=0',
-            'Pragma' => 'no-cache',
-            'X-Content-Type-Options' => 'nosniff',
+                return response()->streamDownload(static function () use ($stream) {
+                    try {
+                        fpassthru($stream);
+                    } finally {
+                        fclose($stream);
+                    }
+                }, basename($key), $headers, 'inline');
+            }
+        }
+
+        // Older documents may still be on private local storage.
+        $local = Storage::disk('private_docs');
+        foreach ($pathsToTry as $key) {
+            if ($local->exists($key)) {
+                return $local->response($key, basename($key), $headers, 'inline');
+            }
+        }
+
+        Log::warning('Document not found in storage', ['path' => $path]);
+
+        return response('Berkas tidak ditemukan di penyimpanan. Hubungi pengelola SIMAK.', 404, [
+            'Content-Type' => 'text/plain; charset=UTF-8',
+            'Cache-Control' => 'private, no-store',
         ]);
     }
 
