@@ -39,6 +39,13 @@ class MutationRevisionFormTest extends TestCase
         $other->file_rapor = 'rejected.pdf';
         $html = $this->renderForm('masuk', $mutasi, [$student, $other]);
 
+        foreach ([1, 2] as $id) {
+            $this->assertStringContainsString("aria-controls=\"revision-student-$id\"", $html);
+            $this->assertStringContainsString("id=\"revision-student-$id\"", $html);
+            $this->assertStringContainsString("$id. A", $html);
+        }
+        $this->assertStringNotContainsString('id="revision-students"', $this->renderForm('masuk', $mutasi, [$student]));
+
         $this->assertStringNotContainsString('max-w-4xl', $html);
         $this->assertStringContainsString('Data Surat &amp; Sekolah Tujuan', $html);
         $this->assertStringContainsString('Dokumen Pendukung', $html);

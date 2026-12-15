@@ -152,9 +152,19 @@
 
             <div class="bg-white rounded-2xl shadow-xs border border-slate-100 p-6 sm:p-8">
                 <h3 class="text-lg font-bold text-slate-900 mb-8 flex items-center gap-3"><div class="w-10 h-10 rounded-lg bg-blue-100 flex items-center justify-center"><i class="bi bi-people-fill text-blue-600 text-xl"></i></div>Data Murid</h3>
+                @if(count($siswaList) > 1)
+                    <div id="revision-students" role="group" aria-label="Pilih murid" class="mb-8 flex flex-wrap gap-2" hidden>
+                        @foreach($siswaList as $siswa)
+                            <button type="button" aria-controls="revision-student-{{ $siswa->id }}" aria-pressed="{{ $loop->first ? 'true' : 'false' }}"
+                                class="max-w-full break-words rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold aria-pressed:bg-blue-600 aria-pressed:text-white">
+                                {{ $loop->iteration }}. {{ $siswa->nama_murid }}
+                            </button>
+                        @endforeach
+                    </div>
+                @endif
                 <div class="space-y-8">
                 @foreach($siswaList as $index => $siswa)
-                    <div class="bg-slate-50 rounded-2xl p-6 sm:p-8 border border-slate-200 relative">
+                    <div id="revision-student-{{ $siswa->id }}" class="bg-slate-50 rounded-2xl p-6 sm:p-8 border border-slate-200 relative">
                         <div class="absolute -top-4 -left-3 w-10 h-10 bg-linear-to-br from-blue-500 to-blue-600 text-white rounded-xl flex items-center justify-center font-bold shadow-lg">{{ $index + 1 }}</div>
                         <h4 class="text-lg font-bold text-slate-900 mb-6">{{ $siswa->nama_murid }} <span class="text-sm font-normal text-slate-500">&middot; {{ $siswa->nisn }}</span></h4>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -241,6 +251,24 @@
 @push('scripts')
         <script src="{{ asset('js/mutasi-masuk.js') }}?v={{ config('app.asset_version') }}"></script>
         <script>
+            const studentPicker = document.getElementById('revision-students');
+            if (studentPicker) {
+                const buttons = studentPicker.querySelectorAll('button');
+                const selectStudent = (selected) => {
+                    for (const button of buttons) {
+                        document.getElementById(button.getAttribute('aria-controls')).hidden = button !== selected;
+                        button.setAttribute('aria-pressed', String(button === selected));
+                    }
+                };
+                for (const button of buttons) {
+                    button.addEventListener('click', () => selectStudent(button));
+                    document.getElementById(button.getAttribute('aria-controls')).addEventListener('invalid', event => {
+                        if (event.target === event.target.form.querySelector('input:invalid, select:invalid, textarea:invalid')) selectStudent(button);
+                    }, true);
+                }
+                selectStudent(buttons[0]);
+                studentPicker.hidden = false;
+            }
             window.MUTASI_CONFIG = {
                 routes: {
                     index: '{{ route('mutasi.masuk.index') }}',
