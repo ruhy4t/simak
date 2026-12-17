@@ -326,6 +326,15 @@
         </form>
     </div>
 
+    <dialog id="submissionNotice" aria-labelledby="submissionTitle" aria-describedby="submissionMessage"
+        class="m-auto w-11/12 max-w-md rounded-2xl bg-white p-6 shadow-xl backdrop:bg-slate-900/60">
+        <h3 id="submissionTitle" class="text-lg font-bold text-gray-900"></h3>
+        <p id="submissionMessage" class="mt-3 whitespace-pre-line text-sm leading-relaxed text-gray-700"></p>
+        <form method="dialog" class="mt-5 text-right">
+            <button autofocus class="rounded-xl bg-indigo-600 px-5 py-2 text-sm font-semibold text-white">Tutup</button>
+        </form>
+    </dialog>
+
     <!-- Loading Modal -->
     <div id="loadingModal" class="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 hidden items-center justify-center">
         <div class="bg-white rounded-2xl shadow-2xl p-8 max-w-md mx-4 text-center animate-fade-in-up">

@@ -4,6 +4,37 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
+test('draft submission closes the loader and explains schedule or unexpected HTML', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '../../public/js/mutasi-masuk.js'), 'utf8');
+    const start = source.indexOf('async function finalizeDraftSubmit()');
+    const end = source.indexOf('\n    }', start) + 6;
+    const message = {};
+    const title = {};
+    let loading = true;
+    let shown = 0;
+    const notice = {
+        querySelector: selector => selector === '#submissionTitle' ? title : message,
+        showModal() { assert.equal(loading, false); shown++; },
+    };
+    const context = {
+        draftId: 'MM1', isFinalizing: false, currentSiswa: 0, saveCurrentStudent: async () => true,
+        API: { finalize: () => '/finalize' }, CSRF_TOKEN: 'test',
+        document: { getElementById: id => id === 'submissionNotice' ? notice : { classList: { add() {}, remove() {} } } },
+        window: { resetMutasiMasukSubmitting() { loading = false; } },
+        fetch: async () => Response.json({ code: 'service_closed', message: 'Senin 08:00 - 14:30 WIB' }, { status: 403 }),
+    };
+    const submit = vm.runInNewContext('(' + source.slice(start, end) + ')', context);
+    await submit();
+    assert.equal(title.textContent, 'Layanan Tutup Sementara');
+    assert.match(message.textContent, /14:30 WIB/);
+    assert.match(message.textContent, /Draft Anda tersimpan/);
+    loading = true;
+    context.fetch = async () => new Response('<!DOCTYPE html>');
+    await submit();
+    assert.equal(shown, 2);
+    assert.match(message.textContent, /Periksa daftar Mutasi Masuk/);
+});
+
 async function submitAfterValidationFailure(failure) {
     const source = fs.readFileSync(path.join(__dirname, '../../public/js/mutasi-masuk.js'), 'utf8');
     const start = source.indexOf("form.addEventListener('submit', async function (e) {");

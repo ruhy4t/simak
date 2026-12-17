@@ -846,6 +846,38 @@ class MutationDraftWorkflowTest extends TestCase
         Storage::disk('local')->assertMissing($temporaryPath);
     }
 
+    public function test_workday_returns_schedule_for_json_and_redirects_regular_forms(): void
+    {
+        Schema::create('holidays', function (Blueprint $table) {
+            $table->id();
+            $table->date('date');
+            $table->string('description');
+        });
+        Schema::create('settings', function (Blueprint $table) {
+            $table->string('key');
+            $table->string('value');
+            $table->string('type');
+        });
+        DB::table('settings')->insert([
+            ['key' => 'allowed_days', 'value' => '1,2', 'type' => 'json'],
+            ['key' => 'enable_hour_restriction', 'value' => '1', 'type' => 'boolean'],
+            ['key' => 'working_hours_end', 'value' => '14:30', 'type' => 'string'],
+        ]);
+        DB::table('holidays')->insert(['date' => '2026-12-15', 'description' => 'Libur sekolah']);
+        $this->app['router']->post('/test-workday', fn () => response()->noContent())->middleware('workday');
+
+        $this->travelTo(now()->parse('2026-12-14 14:31'));
+        $this->postJson('/test-workday')->assertForbidden()->assertJson(['code' => 'service_closed'])
+            ->assertJsonPath('message', fn ($message) => str_contains($message, '14:30 WIB'));
+        $this->from('/draft')->post('/test-workday')->assertRedirect('/draft')->assertSessionHas('working_hours');
+        $this->travelTo(now()->parse('2026-12-15 10:00'));
+        $this->postJson('/test-workday')->assertForbidden()->assertJsonPath('message', fn ($message) => str_contains($message, 'Libur sekolah'));
+        $this->travelTo(now()->parse('2026-12-16 10:00'));
+        $this->postJson('/test-workday')->assertForbidden()->assertJsonPath('message', fn ($message) => str_contains($message, 'Senin, Selasa'));
+        $this->travelTo(now()->parse('2026-12-14 14:30'));
+        $this->postJson('/test-workday')->assertNoContent();
+    }
+
     public function test_draft_routes_are_open_while_final_submission_remains_workday_restricted(): void
     {
         $routes = collect(app('router')->getRoutes()->getRoutes());

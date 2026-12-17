@@ -2362,13 +2362,17 @@
                 body: JSON.stringify({})
             });
 
-            if (!response.ok) {
-                throw new Error(await readErrorMessage(response) || 'Gagal mengirim pengajuan');
+            if (response.status === 419 || response.status === 401) {
+                throw new Error('Sesi Anda telah berakhir. Muat ulang halaman, lalu masuk kembali.');
             }
-
+            if (!response.headers.get('content-type')?.includes('application/json')) {
+                throw new Error('Status pengiriman belum dapat dipastikan. Periksa daftar Mutasi Masuk sebelum mencoba lagi.');
+            }
             const result = await response.json();
 
-            if (result.success) {
+            if (result.code === 'service_closed') {
+                showNotice('Layanan Tutup Sementara', result.message + '\n\nDraft Anda tersimpan. Silakan kirim kembali saat layanan dibuka.');
+            } else if (response.ok && result.success) {
                 if (result.redirect) {
                     window.location.href = result.redirect;
                 } else {
@@ -2379,16 +2383,23 @@
             }
         } catch (e) {
             console.error('Finalize error:', e);
-            alert('Gagal mengirim pengajuan: ' + e.message);
-            if (modal) {
-                modal.classList.add('hidden');
-                modal.classList.remove('flex');
-            }
-            if (typeof window.resetMutasiMasukSubmitting === 'function') {
-                window.resetMutasiMasukSubmitting();
-            }
+            showNotice('Pengiriman Pengajuan', e instanceof SyntaxError || e instanceof TypeError
+                ? 'Status pengiriman belum dapat dipastikan. Periksa daftar Mutasi Masuk sebelum mencoba lagi.'
+                : e.message);
         } finally {
             isFinalizing = false;
+        }
+
+        function showNotice(title, message) {
+            window.resetMutasiMasukSubmitting?.();
+            const notice = document.getElementById('submissionNotice');
+            if (!notice?.showModal) {
+                alert(title + '\n\n' + message);
+                return;
+            }
+            notice.querySelector('#submissionTitle').textContent = title;
+            notice.querySelector('#submissionMessage').textContent = message;
+            notice.showModal();
         }
     }
 

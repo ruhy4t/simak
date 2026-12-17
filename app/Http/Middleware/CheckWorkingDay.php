@@ -27,9 +27,7 @@ class CheckWorkingDay
         // Check if today is a holiday
         if (Holiday::isHoliday($today)) {
             $holidayName = Holiday::getDescription($today);
-            return back()
-                ->with('error', "Layanan tidak tersedia hari ini: {$holidayName}.")
-                ->withInput();
+            return $this->closed($request, "Layanan tidak tersedia hari ini: {$holidayName}.", 'error');
         }
 
         // Get allowed days from settings
@@ -58,7 +56,7 @@ class CheckWorkingDay
                 $msg .= "\n⏰ Pukul {$startTime} - {$endTime} WIB";
             }
 
-            return back()->with('working_hours', $msg)->withInput();
+            return $this->closed($request, $msg);
         }
 
         // Check working hours if enabled
@@ -74,12 +72,23 @@ class CheckWorkingDay
                 }
                 $daysString = implode(', ', $allowedDayNames);
 
-                return back()
-                    ->with('working_hours', "Mohon maaf, layanan ini sedang tutup sementara.\n\nSilakan akses kembali pada hari kerja:\n🕗 {$daysString}\n⏰ Pukul {$startTime} - {$endTime} WIB.")
-                    ->withInput();
+                return $this->closed($request, "Mohon maaf, layanan ini sedang tutup sementara.\n\nSilakan akses kembali pada hari kerja:\n🕗 {$daysString}\n⏰ Pukul {$startTime} - {$endTime} WIB.");
             }
         }
 
         return $next($request);
+    }
+
+    private function closed(Request $request, string $message, string $key = 'working_hours'): Response
+    {
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => false,
+                'code' => 'service_closed',
+                'message' => $message,
+            ], 403);
+        }
+
+        return back()->with($key, $message)->withInput();
     }
 }
