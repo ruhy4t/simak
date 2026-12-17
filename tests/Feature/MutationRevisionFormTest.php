@@ -14,7 +14,11 @@ class MutationRevisionFormTest extends TestCase
         $source = file_get_contents(resource_path("views/mutasi/$type/revision-edit.blade.php"));
         $form = str_replace("@extends('layouts.app')", '', $source);
 
-        return Blade::render($form."\n@yield('content')", compact('mutasi', 'siswaList'), true);
+        $html = Blade::render($form."\n@yield('content')\n@stack('scripts')", compact('mutasi', 'siswaList'), true);
+        $this->assertStringContainsString('data-revision-upload="'.route('api.upload-temp').'"', $html);
+        $this->assertSame(1, substr_count($html, 'js/revision-upload.js'));
+
+        return $html;
     }
 
     public function test_incoming_keeps_approved_documents_visible_and_only_allows_replacing_the_rejected_report(): void

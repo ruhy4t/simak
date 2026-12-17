@@ -8,6 +8,7 @@ use App\Services\FileUploadService;
 use App\Services\MutationRevisionHistoryService;
 use App\Services\PdfService;
 use App\Services\ImageConversionService;
+use App\Services\TemporaryUploadService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -1352,33 +1353,35 @@ class MutasiMasukController extends Controller
         ];
 
         // File Validation Setup
-        $isFileRequired = ($mutasi->status === 'Dibatalkan') ? 'required' : 'nullable';
+        $cancelled = $mutasi->status === 'Dibatalkan';
 
-        if ($mutasi->status === 'Perlu Perbaikan' && ($mutasi->verif_surat_permohonan ?? false)) {
+        if (!$cancelled && !\App\Models\MutasiMasuk::needsLetterReplacement($mutasi)) {
             $rules['file_surat_permohonan'] = 'prohibited';
-        } elseif ($request->hasFile('file_surat_permohonan') || ($mutasi->status === 'Perlu Perbaikan' && \App\Models\MutasiMasuk::needsLetterReplacement($mutasi))) {
-            $rules['file_surat_permohonan'] = 'required|file|mimes:pdf|max:1024';
-            $messages['file_surat_permohonan.required'] = 'File Surat Permohonan wajib diunggah.';
-            $messages['file_surat_permohonan.mimes'] = 'File Surat Permohonan harus berformat PDF.';
-            $messages['file_surat_permohonan.max'] = 'File Surat Permohonan maksimal 1MB.';
-        } else if ($isFileRequired === 'required' && empty($mutasi->file_surat_permohonan)) {
-            $rules['file_surat_permohonan'] = 'required|file|mimes:pdf|max:1024';
-            $messages['file_surat_permohonan.required'] = 'File Surat Permohonan wajib diunggah (karena status sebelumnya Dibatalkan).';
+        } else {
+            $required = !$cancelled || empty($mutasi->file_surat_permohonan);
+            $rules['file_surat_permohonan'] = ($required ? 'required' : 'nullable').'|file|mimes:pdf|max:1024';
+            $messages['file_surat_permohonan.required'] = $cancelled
+                ? 'File Surat Permohonan wajib diunggah (karena status sebelumnya Dibatalkan).'
+                : 'File Surat Permohonan wajib diunggah.';
             $messages['file_surat_permohonan.mimes'] = 'File Surat Permohonan harus berformat PDF.';
             $messages['file_surat_permohonan.max'] = 'File Surat Permohonan maksimal 1MB.';
         }
 
-        if ($mutasi->status === 'Perlu Perbaikan') {
-            foreach (DB::table('mutasi_masuk_siswa')->where('id_mutasi', $id)->get() as $student) {
-                foreach (\App\Models\MutasiMasuk::revisionStudentDocuments($student, false) as $field => $document) {
-                    if (!$document['editable']) continue;
-                    $key = "siswa.{$student->id}.{$field}";
-                    $rules[$key] = 'required|file|mimes:'.($field === 'file_rekam_didik' ? 'pdf,jpg,jpeg,png' : 'pdf').'|max:'.($field === 'file_rapor' ? 2048 : 1024);
-                    $messages[$key.'.required'] = "{$document['label']} untuk {$student->nama_murid} wajib diunggah ulang.";
+        foreach (DB::table('mutasi_masuk_siswa')->where('id_mutasi', $id)->get() as $student) {
+            foreach (\App\Models\MutasiMasuk::revisionStudentDocuments($student, $cancelled) as $field => $document) {
+                $key = "siswa.{$student->id}.{$field}";
+                if (!$document['editable']) {
+                    $rules[$key] = 'prohibited';
+                    continue;
                 }
+                $required = !$cancelled || (!$document['path'] && in_array($field, ['file_ijazah_sd', 'file_rapor']));
+                $rules[$key] = ($required ? 'required' : 'nullable').'|file|mimes:'.($field === 'file_rekam_didik' ? 'pdf,jpg,jpeg,png' : 'pdf').'|max:'.($field === 'file_rapor' ? 2048 : 1024);
+                $messages[$key.'.required'] = "{$document['label']} untuk {$student->nama_murid} wajib diunggah ulang.";
             }
         }
 
+        $temporaryUploads = app(TemporaryUploadService::class);
+        $request = $temporaryUploads->revisionRequest($request, $rules);
         $validator = Validator::make($request->all(), $rules, $messages);
 
         if ($validator->fails()) {
@@ -1596,6 +1599,7 @@ class MutasiMasukController extends Controller
 
             DB::commit();
 
+            $temporaryUploads->clearRevisionUploads($request);
             foreach ($replacedFiles as $oldPath) {
                 $this->fileUploadService->deleteOldFile($oldPath);
             }

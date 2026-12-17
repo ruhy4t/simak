@@ -23,6 +23,7 @@
     @endif
 
     <form method="POST" action="{{ route("mutasi.$type.revision.submit", $mutasi->id_mutasi) }}"
+        data-revision-upload="{{ route('api.upload-temp') }}"
         enctype="multipart/form-data" class="space-y-4" x-data="revisionForm" @invalid.capture="revealField" @change="updateFiles">
         @csrf
         @method('PUT')
@@ -53,6 +54,9 @@
             </button>
         </div>
     </form>
+    @push('scripts')
+        <script src="{{ asset('js/revision-upload.js') }}?v={{ config('app.asset_version') }}"></script>
+    @endpush
 
     @if($retained->isNotEmpty())
         <details class="rounded-xl border border-slate-200 bg-white">

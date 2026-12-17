@@ -420,7 +420,8 @@ class MutasiController extends Controller
 
         if ($mutasi->status === 'Perlu Perbaikan') {
             foreach (['suket_keluar', 'suket_dapo', 'suket_diterima', 'rapor'] as $document) {
-                if ($mutasi->{'verif_'.$document} ?? false) {
+                $verified = $mutasi->{'verif_'.$document} ?? null;
+                if ($verified || ($verified === null && !empty($mutasi->{'file_'.$document}))) {
                     $rules['file_'.$document] = 'prohibited';
                 }
             }
@@ -465,6 +466,7 @@ class MutasiController extends Controller
             'file_rapor.max' => 'File Rapor maksimal 2MB.',
         ];
 
+        $request = $this->temporaryUploadService->revisionRequest($request, $rules);
         $validator = Validator::make($request->all(), $rules, $messages);
 
         if ($validator->fails()) {
@@ -565,6 +567,7 @@ class MutasiController extends Controller
             return back()->with('error', 'Gagal menyimpan perbaikan data mutasi keluar.');
         }
 
+        $this->temporaryUploadService->clearRevisionUploads($request);
         foreach ($filePaths as $field => $newPath) {
             if (!empty($mutasi->$field) && $mutasi->$field !== $newPath) {
                 $this->fileUploadService->deleteOldFile($mutasi->$field);

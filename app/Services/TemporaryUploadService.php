@@ -2,6 +2,9 @@
 
 namespace App\Services;
 
+use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -37,6 +40,7 @@ class TemporaryUploadService
         string $path,
         int|string|null $expectedOwnerId = null,
         ?array $allowedMimes = null,
+        ?string &$contents = null,
     ): array {
         $normalized = str_replace('\\', '/', trim($path));
         if (! preg_match('#^temp_uploads/([1-9][0-9]*)/temp_[A-Za-z0-9_-]+\.([A-Za-z0-9]+)$#', $normalized, $matches)) {
@@ -67,7 +71,8 @@ class TemporaryUploadService
         }
 
         $detector = new \finfo(FILEINFO_MIME_TYPE);
-        $mimeType = strtolower((string) $detector->buffer($storage->get($normalized)));
+        $contents = $storage->get($normalized);
+        $mimeType = strtolower((string) $detector->buffer($contents));
         $extensionMimes = $mimeMap[$extension];
         if (! in_array($mimeType, $extensionMimes, true)
             || ($allowedMimes !== null && ! in_array($mimeType, $allowedMimes, true))) {
@@ -89,6 +94,49 @@ class TemporaryUploadService
             'size' => $size,
             'last_modified' => $lastModified,
         ];
+    }
+
+    public function revisionRequest(Request $request, array $rules): Request
+    {
+        $uploads = $request->input('revision_files', []);
+        if ($uploads === []) {
+            return $request;
+        }
+
+        $files = $request->files->all();
+        $handles = [];
+        $paths = [];
+        foreach (Arr::dot(Arr::wrap($uploads)) as $field => $path) {
+            if (!is_string($path) || !str_contains($rules[$field] ?? '', '|file|') || $request->hasFile($field)) {
+                throw ValidationException::withMessages(['revision_files' => 'Dokumen ini tidak dapat diganti.']);
+            }
+
+            $metadata = $this->validateOwned($path, $request->user()->getAuthIdentifier(), contents: $contents);
+            $handle = tmpfile();
+            if (!$handle || fwrite($handle, $contents) !== $metadata['size']) {
+                throw ValidationException::withMessages(['revision_files' => 'Dokumen tidak dapat dibaca. Silakan unggah ulang.']);
+            }
+            $handles[] = $handle;
+            $paths[] = $metadata['path'];
+            Arr::set($files, $field, new UploadedFile(
+                stream_get_meta_data($handle)['uri'], basename($metadata['path']), $metadata['mime_type'], null, true
+            ));
+        }
+
+        // Use a fresh file bag so Laravel validates staged files just like multipart uploads.
+        $revision = Request::createFrom($request);
+        $revision->files->replace($files);
+        $revision->attributes->set('revision_handles', $handles);
+        $revision->attributes->set('revision_paths', $paths);
+
+        return $revision;
+    }
+
+    public function clearRevisionUploads(Request $request): void
+    {
+        if ($paths = $request->attributes->get('revision_paths')) {
+            rescue(fn () => Storage::disk($this->disk())->delete($paths));
+        }
     }
 
     /** @return list<string> */

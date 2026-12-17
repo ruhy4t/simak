@@ -31,7 +31,8 @@
             </div>
         @endif
 
-        <form action="{{ route('mutasi.masuk.revision.submit', $mutasi->id_mutasi) }}" method="POST" enctype="multipart/form-data" class="space-y-8">
+        <form action="{{ route('mutasi.masuk.revision.submit', $mutasi->id_mutasi) }}" method="POST" enctype="multipart/form-data" class="space-y-8"
+            data-revision-upload="{{ route('api.upload-temp') }}">
             @csrf
             @method('PUT')
 
@@ -212,6 +213,7 @@
     </div>
 
 @push('scripts')
+    <script src="{{ asset('js/revision-upload.js') }}?v={{ config('app.asset_version') }}"></script>
         <script src="{{ asset('js/mutasi-masuk.js') }}?v={{ config('app.asset_version') }}"></script>
         <script>
             const revisionSubmit = document.getElementById('revision-submit');
