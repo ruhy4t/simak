@@ -237,8 +237,8 @@
                                 @foreach($siswaList as $idx => $siswa)
                                     <button type="button" @click="selectStudent({{ $idx }})"
                                         :class="activeTab === {{ $idx }} ? 'bg-primary-600 text-white' : 'bg-gray-100 hover:bg-gray-200'"
-                                        class="px-3 py-1.5 rounded-lg text-sm font-medium transition">
-                                        Murid {{ $idx + 1 }}
+                                        class="max-w-full break-words px-3 py-1.5 rounded-lg text-sm font-medium transition">
+                                        Murid {{ $idx + 1 }} - {{ $siswa->nama_murid }}
                                     </button>
                                 @endforeach
                             </div>
@@ -493,8 +493,8 @@
                                 @foreach($siswaList as $idx => $siswa)
                                     <button type="button" @click="activeTab = {{ $idx }}"
                                         :class="activeTab === {{ $idx }} ? 'bg-primary-600 text-white' : 'bg-gray-100 hover:bg-gray-200'"
-                                        class="px-4 py-2 rounded-lg font-medium transition text-sm">
-                                        Murid {{ $idx + 1 }}
+                                        class="max-w-full break-words px-4 py-2 rounded-lg font-medium transition text-sm">
+                                        Murid {{ $idx + 1 }} - {{ $siswa->nama_murid }}
                                     </button>
                                 @endforeach
                             </div>

@@ -684,6 +684,65 @@ class MutationDraftWorkflowTest extends TestCase
         $this->assertSame('Alamat pengajuan', $record->alamat_sekolah_tujuan);
     }
 
+    public function test_incoming_submission_requires_stored_documents_for_each_student(): void
+    {
+        $this->createIncomingStudentTable();
+        $disk = Storage::fake('private_docs');
+        $controller = app(MutasiMasukController::class);
+        Schema::create('users', function (Blueprint $table): void {
+            $table->id();
+            $table->string('username');
+            $table->string('role');
+            $table->string('telegram_chat_id')->nullable();
+            $table->string('status')->default('Aktif');
+        });
+        DB::table('users')->insert(['id' => Auth::id(), 'username' => Auth::user()->username, 'role' => 'Operator']);
+        $request = $this->jsonRequest('/mutasi-masuk/draft', [
+            'jumlah_siswa' => 2, 'npsn_sekolah_tujuan' => '12345678',
+            'nama_sekolah_tujuan' => 'SMP Pengujian', 'alamat_sekolah_tujuan' => 'Kota Bogor',
+        ]);
+        $id = $controller->createDraft($request)->getData(true)['id_mutasi'];
+        DB::table('mutasi_masuk_siswa')->insert([
+            'id_mutasi' => $id, 'nama_murid' => 'A', 'asal_luar_negeri' => true,
+            'file_surat_penyaluran' => 'penyaluran.pdf', 'file_ijazah_sd' => 'ijazah.pdf', 'file_rapor' => 'rapor.pdf',
+        ]);
+        DB::table('mutasi_masuk_siswa')->insert([
+            'id_mutasi' => $id, 'nama_murid' => 'B', 'nisn' => '0123456789',
+        ]);
+        foreach (['penyaluran.pdf', 'ijazah.pdf', 'rapor.pdf'] as $path) {
+            $disk->put($path, 'pdf');
+        }
+
+        $response = $controller->finalizeDraft($request, $id);
+        $this->assertSame(422, $response->getStatusCode(), $response->getContent());
+        $message = $response->getData(true)['message'];
+        $this->assertStringContainsString('Surat Permohonan', $message);
+        $this->assertStringNotContainsString('Murid 1', $message);
+        $this->assertStringContainsString('Murid 2 - B', $message);
+        $this->assertStringContainsString('Surat Rekomendasi', $message);
+        $this->assertStringContainsString('Rekam Didik', $message);
+
+        DB::table('mutasi_masuk')->update(['file_surat_permohonan' => 'surat.pdf']);
+        $disk->put('surat.pdf', 'pdf');
+        DB::table('mutasi_masuk_siswa')->where('nama_murid', 'B')->update([
+            'file_surat_pindah' => 'pindah.pdf', 'file_surat_dapodik' => 'dapodik.pdf',
+            'file_rekomendasi' => 'rekom.pdf', 'file_ijazah_sd' => 'ijazah.pdf',
+            'file_rapor' => 'rapor.pdf', 'file_rekam_didik' => 'rekam.pdf',
+        ]);
+        foreach (['pindah.pdf', 'dapodik.pdf', 'rekam.pdf'] as $path) {
+            $disk->put($path, 'pdf');
+        }
+        $response = $controller->finalizeDraft($request, $id);
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString('Surat Rekomendasi', $response->getData(true)['message']);
+        $this->assertSame('Draft', DB::table('mutasi_masuk')->value('status'));
+
+        $disk->put('rekom.pdf', 'pdf');
+        $response = $controller->finalizeDraft($request, $id);
+        $this->assertSame(200, $response->getStatusCode(), $response->getContent());
+        $this->assertSame('Menunggu Verifikasi Dinas', DB::table('mutasi_masuk')->value('status'));
+    }
+
     public function test_incoming_draft_files_can_be_uploaded_without_resending_student_fields(): void
     {
         (require database_path('migrations/2024_01_01_000004_create_mutasi_masuk_siswa_table.php'))->up();
@@ -1109,6 +1168,9 @@ class MutationDraftWorkflowTest extends TestCase
         Schema::create('mutasi_masuk_siswa', function (Blueprint $table): void {
             $table->id();
             $table->string('id_mutasi');
+            $table->string('nama_murid')->nullable();
+            $table->string('nisn')->nullable();
+            $table->boolean('asal_luar_negeri')->default(false);
             $table->string('file_surat_pindah')->nullable();
             $table->string('file_surat_dapodik')->nullable();
             $table->string('file_rekomendasi')->nullable();

@@ -83,8 +83,49 @@ class MutasiMasukController extends Controller
             'file_ijazah_sd' => 'Ijazah SD/Sederajat',
             'file_rapor' => 'Rapor Terakhir',
             'file_surat_penyaluran' => 'Surat Penyaluran Pendidikan',
+            'file_rekam_didik' => 'Rekam Didik',
             default => $field,
         };
+    }
+
+    private function missingSubmissionDocuments(?string $letter, iterable $students): array
+    {
+        $exists = function (?string $path): bool {
+            if (blank($path)) {
+                return false;
+            }
+
+            $disk = str_contains($path, 'temp_uploads/')
+                ? $this->fileUploadService->getTempDisk()
+                : $this->fileUploadService->getDisk();
+
+            return Storage::disk($disk)->fileExists($path);
+        };
+
+        $missing = $exists($letter) ? [] : ['Surat Permohonan Izin Mutasi'];
+        foreach ($students as $index => $student) {
+            $required = ['file_ijazah_sd', 'file_rapor'];
+            if ($student->asal_luar_negeri) {
+                $required[] = 'file_surat_penyaluran';
+            } else {
+                array_push($required, 'file_surat_pindah', 'file_surat_dapodik', 'file_rekomendasi');
+                if (filled($student->nisn)) {
+                    $required[] = 'file_rekam_didik';
+                }
+            }
+
+            $labels = [];
+            foreach ($required as $field) {
+                if (!$exists($student->$field)) {
+                    $labels[] = $this->studentDocumentLabel($field);
+                }
+            }
+            if ($labels) {
+                $missing[] = 'Murid ' . ($index + 1) . ' - ' . $student->nama_murid . ': ' . implode(', ', $labels);
+            }
+        }
+
+        return $missing;
     }
 
     public function uploadArsip(Request $request, $id)
@@ -331,7 +372,7 @@ class MutasiMasukController extends Controller
         }
         $user = Auth::user();
         $jumlahSiswa = (int) $request->jumlah_siswa;
-        $isDinasEntry = $request->has('is_dinas_entry');
+        $isDinasEntry = in_array($user->role, ['Dinas', 'SuperAdmin'], true);
 
         // Check Schedule (Only for non-Dinas/SuperAdmin)
         if (!in_array($user->role, ['Dinas', 'SuperAdmin'])) {
@@ -676,6 +717,16 @@ class MutasiMasukController extends Controller
                     'created_at' => now(),
                     'updated_at' => now(),
                 ]);
+            }
+
+            if (!$isDinasEntry) {
+                $students = DB::table('mutasi_masuk_siswa')->where('id_mutasi', $idMutasi)->orderBy('id')->get();
+                $missing = $this->missingSubmissionDocuments($fileSuratPermohonan, $students);
+                if ($missing) {
+                    DB::rollBack();
+
+                    return back()->with('error', "Dokumen wajib belum tersedia:\n" . implode("\n", $missing))->withInput();
+                }
             }
 
             DB::commit();
@@ -2209,14 +2260,27 @@ class MutasiMasukController extends Controller
             return response()->json(['success' => false, 'message' => 'Akses ditolak'], 403);
         }
 
-        // Verify at least one student exists
-        $studentCount = DB::table('mutasi_masuk_siswa')->where('id_mutasi', $id)->count();
+        $students = DB::table('mutasi_masuk_siswa')->where('id_mutasi', $id)->orderBy('id')->get();
+        $studentCount = $students->count();
         if ($studentCount < 1) {
             return response()->json(['success' => false, 'message' => 'Minimal 1 murid harus diisi'], 400);
         }
 
         try {
-            // ============================================================
+            if ($studentCount !== (int) $draft->jumlah_siswa) {
+                return response()->json(['success' => false, 'message' => 'Jumlah murid tersimpan belum sesuai dengan pengajuan.'], 422);
+            }
+
+            if (!$draft->is_dinas_entry) {
+                $missing = $this->missingSubmissionDocuments($draft->file_surat_permohonan, $students);
+                if ($missing) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => "Dokumen wajib belum tersedia:\n" . implode("\n", $missing),
+                    ], 422);
+                }
+            }
+
             // TEMP FILE CLEANUP: Move temp files to permanent and delete temp
             // ============================================================
             $uploadPathKey = $this->fileUploadService->getDateBasedPath('masuk');
@@ -2252,7 +2316,6 @@ class MutasiMasukController extends Controller
             }
 
             // Process student files
-            $students = DB::table('mutasi_masuk_siswa')->where('id_mutasi', $id)->get();
             $fileColumns = [
                 'file_surat_pindah',
                 'file_surat_dapodik',
