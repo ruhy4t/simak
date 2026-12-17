@@ -463,6 +463,10 @@
     </div>
 
     <script>
+        document.getElementById('formMutasiKeluar').addEventListener('submit', event => {
+            event.preventDefault();
+            showSubmittingModal();
+        });
         let isSubmitting = false;
         async function showSubmittingModal() {
             if (isSubmitting) return;
@@ -494,7 +498,7 @@
 
                 if (selectedFiles.length === 0) {
                     status.textContent = 'Mohon tunggu, data sedang dikirim ke server.';
-                    setTimeout(() => form.submit(), 100);
+                    form.submit();
                     return;
                 }
 
@@ -503,30 +507,10 @@
 
                 for (let index = 0; index < selectedFiles.length; index++) {
                     const input = selectedFiles[index];
-                    const uploadData = new FormData();
-                    uploadData.append('file', input.files[0]);
                     status.textContent = `Mengunggah dokumen ${index + 1}/${selectedFiles.length}...`;
 
-                    const uploadResponse = await fetchWithTimeout(window.MUTASI_CONFIG.routes.uploadTemp, {
-                        method: 'POST',
-                        headers: {
-                            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
-                            'Accept': 'application/json',
-                        },
-                        body: uploadData,
-                    });
-                    const uploadResult = await uploadResponse.json().catch(() => ({}));
-
-                    if (!uploadResponse.ok || !uploadResult.success || !uploadResult.path) {
-                        const message = uploadResponse.status === 413
-                            ? 'Ukuran dokumen terlalu besar untuk diunggah. Perkecil PDF lalu coba kembali.'
-                            : (uploadResponse.status >= 500
-                                ? 'Server mengalami gangguan saat mengunggah dokumen. Silakan coba kembali.'
-                                : `Gagal mengunggah ${input.files[0].name}.`);
-                        throw new Error(uploadResult.message || message);
-                    }
-
-                    formData.set(input.name, uploadResult.path);
+                    const path = await window.uploadMutasiFile(input.files[0], form.elements._token.value);
+                    formData.set(input.name, path);
                 }
 
                 formData.set('submit_after_save', '1');
@@ -573,7 +557,7 @@
                     form.appendChild(draftIdInput);
                 }
                 draftIdInput.value = draftId;
-                selectedFiles.forEach(input => { input.value = ''; });
+                fileInputs.forEach(input => { input.value = ''; });
                 status.textContent = 'Mengirim pengajuan...';
                 form.submit();
             } catch (error) {
@@ -622,11 +606,12 @@
                 apiProvinces: '{{ route('mutasi.keluar.api.provinces') }}',
                 apiRegencies: '{{ route('mutasi.keluar.api.regencies', ['provinceId' => ':provinceId']) }}',
                 saveDraft: '{{ route('mutasi.keluar.draft.save') }}',
-                uploadTemp: '{{ route('api.upload-temp') }}'
+
             },
             draftId: @json(isset($draft) ? $draft->id_mutasi : null)
         };
     </script>
+    @include('mutasi.upload-script')
     <script src="{{ asset('js/mutasi-keluar.js') }}?v={{ config('app.asset_version') }}"></script>
 
     <script>
@@ -753,26 +738,10 @@
 
                 for (let index = 0; index < selectedFiles.length; index++) {
                     const input = selectedFiles[index];
-                    const uploadData = new FormData();
-                    uploadData.append('file', input.files[0]);
-
                     btn.innerHTML = `<i class="bi bi-cloud-arrow-up animate-pulse mr-2"></i> Mengunggah dokumen ${index + 1}/${selectedFiles.length}...`;
 
-                    const uploadResponse = await fetch(window.MUTASI_CONFIG.routes.uploadTemp, {
-                        method: 'POST',
-                        headers: {
-                            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
-                            'Accept': 'application/json',
-                        },
-                        body: uploadData,
-                    });
-                    const uploadResult = await uploadResponse.json().catch(() => ({}));
-
-                    if (!uploadResponse.ok || !uploadResult.success || !uploadResult.path) {
-                        throw new Error(uploadResult.message || `Gagal mengunggah ${input.files[0].name}.`);
-                    }
-
-                    formData.set(input.name, uploadResult.path);
+                    const path = await window.uploadMutasiFile(input.files[0], form.elements._token.value);
+                    formData.set(input.name, path);
                 }
 
                 btn.innerHTML = '<i class="bi bi-hourglass-split animate-spin mr-2"></i> Menyimpan draft...';

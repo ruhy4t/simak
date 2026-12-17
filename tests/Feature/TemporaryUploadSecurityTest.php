@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\TemporaryUploadController;
 use App\Models\User;
+use Illuminate\Http\Request;
 use App\Services\FileUploadService;
 use App\Services\TemporaryUploadService;
 use Illuminate\Filesystem\FilesystemAdapter;
@@ -28,6 +30,32 @@ class TemporaryUploadSecurityTest extends TestCase
     {
         Auth::forgetUser();
         parent::tearDown();
+    }
+
+    public function test_production_signs_a_user_scoped_b2_put_without_a_relay(): void
+    {
+        $this->app['env'] = 'production';
+        config(['filesystems.disks.b2' => [
+            'key' => 'test-key', 'secret' => 'test-secret', 'bucket' => 'test-bucket',
+            'region' => 'us-west-004', 'endpoint' => 'https://s3.us-west-004.backblazeb2.com',
+        ]]);
+        $request = Request::create('/', 'POST', [
+            'filename' => 'rapor.pdf', 'content_type' => 'application/pdf', 'size' => 2048000,
+        ]);
+        $request->setUserResolver(fn () => Auth::user());
+        $controller = app(TemporaryUploadController::class);
+        $response = $controller->generateUploadUrl($request);
+        $this->assertSame(200, $response->getStatusCode());
+        $data = $response->getData(true);
+        $this->assertSame('PUT', $data['method']);
+        $this->assertStringStartsWith('temp_uploads/42/', $data['relative_path']);
+        $this->assertStringStartsWith('https://s3.us-west-004.backblazeb2.com/test-bucket/'.$data['relative_path'].'?', $data['upload_url']);
+        $this->assertStringContainsString('X-Amz-Signature=', $data['upload_url']);
+        $this->assertStringNotContainsString('checksum-crc32', $data['upload_url']);
+        $this->assertStringNotContainsString('data-local-url', view('mutasi.upload-script')->render());
+        $this->assertSame(409, $controller->store($request)->getStatusCode());
+        $request->merge(['size' => 2097153]);
+        $this->assertSame(422, $controller->generateUploadUrl($request)->getStatusCode());
     }
 
     public function test_temporary_path_contains_owner_and_returns_verified_metadata(): void

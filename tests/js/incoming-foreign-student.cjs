@@ -18,6 +18,7 @@ test('draft submission closes the loader and explains schedule or unexpected HTM
     };
     const context = {
         draftId: 'MM1', isFinalizing: false, currentSiswa: 0, saveCurrentStudent: async () => true,
+        form: { querySelector: () => null },
         API: { finalize: () => '/finalize' }, CSRF_TOKEN: 'test',
         document: { getElementById: id => id === 'submissionNotice' ? notice : { classList: { add() {}, remove() {} } } },
         window: { resetMutasiMasukSubmitting() { loading = false; } },
@@ -109,6 +110,33 @@ async function saveDraftWithUnnamedStudent(extraInput) {
     await window.saveDraftAndRedirect();
     return { calls, alerts, button, indicator };
 }
+
+test('incoming draft sends references only and reuses the promoted path on subsequent saves', async () => {
+    const window = { MUTASI_CONFIG: { draftId: 'MM1' } };
+    const report = { name: 'siswa[0][file_rapor]', type: 'hidden', value: 'temp_uploads/report.pdf', dataset: { tempPath: 'true' } };
+    const name = { name: 'siswa[0][nama_murid]', type: 'text', value: 'Murid', dataset: {} };
+    const card = {
+        querySelector: () => name,
+        querySelectorAll: () => [name, { name: report.name, type: 'file', files: [new File(['pdf'], 'rapor.pdf')] }, report],
+    };
+    const sent = [];
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/js/mutasi-masuk.js'), 'utf8'), {
+        window, FormData, setTimeout() {}, clearTimeout() {},
+        document: {
+            addEventListener() {}, querySelectorAll: () => [],
+            getElementById: () => ({ style: {}, classList: { add() {} } }),
+            querySelector: selector => selector.startsWith('.siswa-card') ? card : null,
+        },
+        fetch: async (url, { body }) => {
+            sent.push(body.getAll('file_rapor'));
+            return Response.json({ success: true, file_paths: { file_rapor: 'saved/report.pdf' } });
+        },
+    });
+    window.syncForeignOrigin = () => {};
+    await window.saveCurrentStudent(0);
+    await window.saveCurrentStudent(0);
+    assert.deepEqual(sent, [['temp_uploads/report.pdf'], ['saved/report.pdf']]);
+});
 
 test('empty student slot permits saving the incoming draft header', async () => {
     const result = await saveDraftWithUnnamedStudent();

@@ -7,7 +7,7 @@ const vm = require('node:vm');
 function revision(names, failAt = 0) {
     const inputs = names.map(name => ({
         name, disabled: false,
-        files: name ? [new File([new Uint8Array(1600000)], 'rapor.pdf')] : [],
+        files: name ? [new File([new Uint8Array(1600000)], 'rapor.pdf', { type: 'application/pdf' })] : [],
     }));
     const status = { setAttribute() {} };
     const button = { before() {} };
@@ -15,7 +15,6 @@ function revision(names, failAt = 0) {
     const uploads = [];
     const submissions = [];
     const form = {
-        dataset: { revisionUpload: '/ajax/upload-temp' },
         elements: { _token: { value: 'token' } },
         querySelector: () => button,
         querySelectorAll: () => inputs,
@@ -31,20 +30,36 @@ function revision(names, failAt = 0) {
         },
     };
     let busy = false;
-    const fetch = async (url, { body }) => {
-        assert.equal(url, '/ajax/upload-temp');
+    const fetch = async (url, { body, method, headers, credentials }) => {
+        if (url === '/ajax/upload-temp-url') {
+            assert.equal(method, 'POST');
+            assert.equal(headers['X-CSRF-TOKEN'], 'token');
+            assert.deepEqual(JSON.parse(body), { filename: 'rapor.pdf', content_type: 'application/pdf', size: 1600000 });
+            return Response.json({
+                success: true, method: 'PUT', upload_url: 'https://b2.example/upload',
+                relative_path: 'temp/' + (uploads.length + 1), headers: { 'Content-Type': 'application/pdf' },
+            });
+        }
+        assert.equal(url, 'https://b2.example/upload');
+        assert.equal(method, 'PUT');
+        assert.equal(credentials, 'omit');
+        assert.equal(headers['X-CSRF-TOKEN'], undefined);
         assert.equal(busy, false);
         busy = true;
         await Promise.resolve();
-        uploads.push([...body.values()].map(file => file.size));
+        uploads.push([body.size]);
         busy = false;
         return uploads.length === failAt ? new Response('Too large', { status: 413 })
-            : Response.json({ success: true, path: 'temp/' + uploads.length });
+            : new Response(null, { status: 200 });
     };
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/js/revision-upload.js'), 'utf8'), {
-        document: { querySelectorAll: () => [form], createElement: () => status },
-        window: { addEventListener() {} }, FormData, fetch,
+    const context = vm.createContext({
+        document: { querySelectorAll: () => [form], createElement: () => status,
+            currentScript: { dataset: { signUrl: '/ajax/upload-temp-url' } } },
+        window: { addEventListener() {} }, FormData, fetch, AbortSignal,
     });
+    for (const script of ['mutasi-upload.js', 'revision-upload.js']) {
+        vm.runInContext(fs.readFileSync(path.join(__dirname, '../../public/js', script), 'utf8'), context);
+    }
     const send = async () => {
         let prevented = false;
         await handlers.submit({ preventDefault() { prevented = true; } });
@@ -78,6 +93,7 @@ test('failed upload keeps choices and prevents partial submission', async () => 
     await page.send();
     assert.equal(page.submissions.length, 0);
     assert.match(page.status.textContent, /belum dikirim/);
+    assert.match(page.status.textContent, /B2/);
     assert.equal(page.button.disabled, false);
     assert.ok(page.inputs.every(input => !input.disabled && input.files.length));
     await page.send();

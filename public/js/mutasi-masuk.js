@@ -557,227 +557,57 @@
         window.syncForeignOrigin(index);
     };
 
-    // File Validation & Immediate Upload (Upload-on-Select Pattern)
-    // This uploads files to temp storage immediately when selected, avoiding payload limits
     window.validateFile = async function (input, maxMB) {
-        if (input.files && input.files[0]) {
-            let file = input.files[0];
+        let file = input.files[0];
+        if (!file) return;
 
-            // Check if image and compress if needed
-            if (file.type.match(/image.*/) && window.ImageCompressor) {
-                const originalText = input.nextElementSibling ? input.nextElementSibling.textContent : '';
-                if (input.nextElementSibling) input.nextElementSibling.textContent = 'Mengompres...';
-
-                try {
-                    const compressedFile = await window.ImageCompressor.compress(file);
-                    const dataTransfer = new DataTransfer();
-                    dataTransfer.items.add(compressedFile);
-                    input.files = dataTransfer.files;
-                    file = compressedFile;
-                    console.log(`File compressed: ${file.size} bytes`);
-                } catch (e) {
-                    console.error('Compression failed:', e);
-                } finally {
-                    if (input.nextElementSibling) input.nextElementSibling.textContent = originalText;
-                }
+        const parent = input.parentNode;
+        let status = parent.querySelector('.upload-status-indicator');
+        if (!status) {
+            status = document.createElement('div');
+            status.setAttribute('role', 'status');
+            parent.insertBefore(status, input.nextSibling);
+        }
+        status.className = 'upload-status-indicator mt-2 text-sm text-sky-700';
+        status.innerHTML = '<i class="bi bi-arrow-repeat animate-spin"></i> Mengunggah dokumen…';
+        input.disabled = true;
+        try {
+            if (file.type.startsWith('image/') && window.ImageCompressor) {
+                file = await window.ImageCompressor.compress(file).catch(() => file);
             }
-
-            const fileSize = file.size;
-            const maxSize = maxMB * 1024 * 1024;
-
-            if (fileSize > maxSize) {
-                alert(`⚠️ Ukuran file terlalu besar!\n\nMaksimal: ${maxMB} MB\nUkuran file Anda: ${(fileSize / (1024 * 1024)).toFixed(2)} MB`);
-                input.value = '';
-                return;
+            if (file.size > maxMB * 1024 * 1024) {
+                throw new Error('Ukuran dokumen maksimal ' + maxMB + ' MB.');
             }
-
-            // ============================================
-            // ASYNC UPLOAD: Upload immediately to server
-            // ============================================
-            await uploadFileImmediately(input, file);
-
+            const path = await window.uploadMutasiFile(file, CSRF_TOKEN);
+            const previous = document.querySelector('input[type="hidden"][name="' + input.name + '"]');
+            previous?.remove();
+            const hidden = document.createElement('input');
+            hidden.type = 'hidden';
+            hidden.name = input.name;
+            hidden.value = path;
+            hidden.dataset.tempPath = 'true';
+            parent.appendChild(hidden);
+            input.dataset.hasFile = 'true';
+            input.removeAttribute('required');
+            status.className = 'upload-status-indicator mt-2 text-sm text-emerald-700';
+            status.textContent = 'Dokumen berhasil diunggah.';
+        } catch (error) {
+            status.className = 'upload-status-indicator mt-2 text-sm text-rose-700';
+            status.innerHTML = '<i class="bi bi-x-circle-fill"></i> ';
+            status.append(error instanceof TypeError ? 'Periksa koneksi internet lalu pilih ulang dokumen.' : error.message);
+        } finally {
+            input.value = '';
+            input.disabled = false;
             updateTotalSize();
         }
     };
 
-    /**
-     * Upload file immediately to /api/upload-temp
-     * Creates hidden input with temp path, marks file input as uploaded
-     */
-    /**
-     * Upload file immediately
-     * Supports Direct Upload to B2 (bypass server) or Legacy Upload (local)
-     */
-    async function uploadFileImmediately(input, file) {
-        const parentNode = input.parentNode;
-        const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
-
-        // Create/update status indicator
-        let statusEl = parentNode.querySelector('.upload-status-indicator');
-        if (!statusEl) {
-            statusEl = document.createElement('div');
-            statusEl.className = 'upload-status-indicator mt-2 text-xs font-mono bg-gray-50 border rounded p-2 overflow-auto max-h-48';
-            parentNode.insertBefore(statusEl, input.nextSibling);
+    function checkUploads() {
+        if (document.querySelector('.upload-status-indicator .bi-arrow-repeat')) {
+            throw new Error('Tunggu sampai semua dokumen selesai diunggah.');
         }
-
-        // Helper to log to UI
-        const log = (msg, type = 'info') => {
-            const colors = { info: 'text-gray-600', success: 'text-green-600 font-bold', error: 'text-red-600 font-bold', warning: 'text-orange-600' };
-            const time = new Date().toLocaleTimeString('en-GB', { hour12: false });
-            statusEl.innerHTML += `<div class="${colors[type]} mb-1">[${time}] ${msg}</div>`;
-            statusEl.scrollTop = statusEl.scrollHeight;
-        };
-
-        // Reset Log
-        statusEl.innerHTML = '<div class="font-bold border-b mb-2 pb-1">Upload Diagnostics</div>';
-
-        input.classList.add('opacity-50');
-        input.disabled = true;
-
-        try {
-            log(`File: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`);
-
-            // --- Step 1: Initialize Upload (Get URL) ---
-            log('Initializing upload...');
-            const initResponse = await fetch('/ajax/upload-temp-url', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': token,
-                    'Accept': 'application/json'
-                },
-                body: JSON.stringify({
-                    filename: file.name,
-                    content_type: file.type
-                })
-            });
-
-            if (!initResponse.ok) {
-                const errorMessage = await readErrorMessage(initResponse);
-                throw new Error(errorMessage || `Gagal menyiapkan upload (${initResponse.status})`);
-            }
-
-            const initResult = await initResponse.json();
-            log('Upload initialized.', 'success');
-
-            let finalPath = '';
-            let uploadSuccess = false;
-
-            // --- Step 2: Attempt Direct Upload (if available) ---
-            if (initResult.success === true && initResult.upload_url && initResult.method === 'PUT') {
-                log('Attempting Direct Cloud Upload...');
-
-                try {
-                    // NOTE: removing unneeded headers that might trigger CORS if not allowed
-                    // The 'Content-Type' is usually required and signed.
-                    const headers = initResult.headers || {};
-
-                    const uploadResponse = await fetch(initResult.upload_url, {
-                        method: 'PUT',
-                        headers: headers,
-                        body: file
-                    });
-
-                    if (!uploadResponse.ok) throw new Error(`Status ${uploadResponse.status}`);
-
-                    finalPath = initResult.relative_path;
-                    uploadSuccess = true;
-                    log('Direct Upload Success!', 'success');
-
-                } catch (directError) {
-                    log(`Direct Upload Failed: ${directError.message}`, 'warning');
-                    log('Switching to Server Relay (Fallback)...', 'warning');
-                    // Fallback will proceed below
-                }
-            }
-
-
-            // --- Step 3: Fallback / Legacy Upload ---
-            // If direct upload was not attempted OR failed
-            if (!uploadSuccess) {
-                if (!initResult.is_local && !initResult.use_check_upload) {
-                    // Direct upload failed, and we shouldn't use server upload if it's large
-                }
-
-                log(`Uploading via Server Relay...`);
-
-                // VERCEL PAYLOAD LIMIT CHECK
-                // If file is > 4MB, server upload will fail with 413.
-                // We must abort here if direct upload failed and file is too large.
-                if (file.size > 4 * 1024 * 1024) {
-                    throw new Error('Direct Upload gagal & File terlalu besar untuk server (>4MB). Mohon cek koneksi atau hubungi admin (CORS issue?).');
-                }
-
-                const formData = new FormData();
-                formData.append('file', file);
-
-                const legacyResponse = await fetch('/ajax/upload-temp', {
-                    method: 'POST', // Use POST for server upload
-                    headers: { 'X-CSRF-TOKEN': token, 'Accept': 'application/json' },
-                    body: formData
-                });
-
-
-                if (!legacyResponse.ok) {
-                    const errorMessage = await readErrorMessage(legacyResponse);
-                    throw new Error(errorMessage || `Upload gagal di server (${legacyResponse.status})`);
-                }
-
-                const legacyResult = await legacyResponse.json();
-                if (!legacyResult.success) throw new Error(legacyResult.message || 'Unknown server error');
-
-                // If the server upload returns a path
-                finalPath = legacyResult.path;
-                uploadSuccess = true;
-                log('Server Upload Success!', 'success');
-            }
-
-            // --- Step 4: Finalize ---
-            if (uploadSuccess && finalPath) {
-                // Finalize Input
-                const existingHidden = document.querySelector(`input[type="hidden"][name="${input.name}"]`);
-                if (existingHidden) existingHidden.remove();
-
-                const hiddenInput = document.createElement('input');
-                hiddenInput.type = 'hidden';
-                hiddenInput.name = input.name;
-                hiddenInput.value = finalPath;
-                hiddenInput.dataset.tempPath = 'true';
-                parentNode.appendChild(hiddenInput);
-
-                input.setAttribute('data-has-file', 'true');
-                input.removeAttribute('required');
-                // File sudah berada di storage sementara. Kosongkan binary dari
-                // input agar penyimpanan draft hanya mengirim path dan tidak
-                // mengunggah file yang sama untuk kedua kalinya.
-                input.value = '';
-
-                // Simplified Success UI
-                statusEl.innerHTML = `
-                       <div class="flex items-center gap-2 text-emerald-600 bg-emerald-50 px-3 py-2 rounded-lg mt-2">
-                           <i class="bi bi-check-circle-fill"></i>
-                           <div class="flex flex-col">
-                             <span class="font-bold text-sm">Upload Berhasil</span>
-                             <span class="text-xs text-slate-500">Berkas tersimpan sementara</span>
-                           </div>
-                       </div>
-                   `;
-            } else {
-                throw new Error('Upload verification failed (no path returned)');
-            }
-
-        } catch (error) {
-            console.error(error);
-            log(`CRITICAL ERROR: ${error.message}`, 'error');
-            input.value = ''; // Reset
-
-            // Show more helpful message for common errors
-            if (error.message.includes('Failed to fetch')) {
-                log('Hint: Koneksi terputus atau diblokir browser.', 'warning');
-            }
-        } finally {
-            input.classList.remove('opacity-50');
-            input.disabled = false;
+        if (document.querySelector('.upload-status-indicator .bi-x-circle-fill')) {
+            throw new Error('Pilih ulang dokumen yang gagal diunggah.');
         }
     }
 
@@ -1155,112 +985,6 @@
         }, 500);
     };
 
-    // --- Sequential Upload Logic ---
-    async function uploadFilesSequentially() {
-        const fileInputs = document.querySelectorAll('input[type="file"]');
-        const filesToUpload = [];
-
-        // Identify files
-        fileInputs.forEach(input => {
-            if (input.files.length > 0) {
-                // Skip if already has a hidden input replacement (double submit protection)
-                if (!document.querySelector(`input[name="${input.name}"][type="hidden"]`)) {
-                    filesToUpload.push(input);
-                }
-            }
-        });
-
-        if (filesToUpload.length === 0) return true;
-
-        // Show Progress Modal
-        const modalHtml = `
-            <div id="uploadProgressModal" class="fixed inset-0 bg-gray-900 bg-opacity-75 z-50 flex items-center justify-center">
-                <div class="bg-white rounded-xl shadow-2xl p-8 max-w-md w-full text-center">
-                    <div class="mb-4">
-                        <div class="w-16 h-16 border-4 border-blue-100 border-t-blue-600 rounded-full animate-spin mx-auto"></div>
-                    </div>
-                    <h3 class="text-xl font-bold text-gray-800 mb-2">Mengunggah Berkas...</h3>
-                    <p class="text-gray-600 mb-6">Mohon jangan tutup halaman ini.</p>
-                    
-                    <div class="w-full bg-gray-200 rounded-full h-4 mb-2 overflow-hidden">
-                        <div id="uploadProgressBar" class="bg-blue-600 h-4 rounded-full transition-all duration-300" style="width: 0%"></div>
-                    </div>
-                    <p id="uploadProgressText" class="text-sm font-medium text-gray-700">0 / ${filesToUpload.length}</p>
-                    <p id="currentFileText" class="text-xs text-gray-400 mt-2 truncate"></p>
-                </div>
-            </div>
-        `;
-        document.body.insertAdjacentHTML('beforeend', modalHtml);
-
-        const progressBar = document.getElementById('uploadProgressBar');
-        const progressText = document.getElementById('uploadProgressText');
-        const currentFileText = document.getElementById('currentFileText');
-        const token = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
-
-        let successCount = 0;
-
-        for (let i = 0; i < filesToUpload.length; i++) {
-            const input = filesToUpload[i];
-            const file = input.files[0];
-
-            // Update UI
-            const percent = Math.round((i / filesToUpload.length) * 100);
-            progressBar.style.width = `${percent}%`;
-            progressText.textContent = `${i + 1} / ${filesToUpload.length}`;
-            currentFileText.textContent = `Mengunggah: ${file.name}`;
-
-            try {
-                const formData = new FormData();
-                formData.append('file', file);
-
-                const response = await fetch('/api/upload-temp', {
-                    method: 'POST',
-                    headers: {
-                        'X-CSRF-TOKEN': token
-                    },
-                    body: formData
-                });
-
-                if (!response.ok) throw new Error('Upload failed');
-
-                const result = await response.json();
-
-                if (result.success && result.path) {
-                    // Create hidden input with temp path
-                    const hiddenInput = document.createElement('input');
-                    hiddenInput.type = 'hidden';
-                    hiddenInput.name = input.name; // Keep same name for controller
-                    hiddenInput.value = result.path;
-                    form.appendChild(hiddenInput);
-
-                    // Disable original input so it's not sent
-                    input.disabled = true;
-                    successCount++;
-                } else {
-                    throw new Error(result.message || 'Unknown error');
-                }
-            } catch (error) {
-                console.error('Upload Error:', error);
-                alert(`Gagal mengunggah file: ${file.name}\n${error.message}`);
-                const modal = document.getElementById('uploadProgressModal');
-                if (modal) modal.remove();
-
-                // Re-enable all inputs if failed
-                filesToUpload.forEach(inp => inp.disabled = false);
-                document.querySelectorAll(`input[type="hidden"][value^="temp_uploads/"]`).forEach(el => el.remove());
-
-                return false; // Stop submission
-            }
-        }
-
-        // Finish
-        progressBar.style.width = '100%';
-        currentFileText.textContent = 'Selesai! Mengirim data...';
-        await new Promise(r => setTimeout(r, 500)); // Brief pause
-
-        return true;
-    }
-
     // --- Main Logic on Load ---
     document.addEventListener('DOMContentLoaded', () => {
         form = document.getElementById('formMutasiMasuk');
@@ -1324,12 +1048,9 @@
                     modal.classList.add('flex');
                 }
 
-                // Disable file inputs to prevent them being sent (hidden inputs will be sent instead)
-                document.querySelectorAll('input[type="file"][data-has-file="true"]').forEach(input => {
+                form.querySelectorAll('input[type="file"]').forEach(input => {
                     input.disabled = true;
                 });
-
-                // Submit form (files already uploaded via temp path hidden inputs)
                 form.submit();
             });
         }
@@ -2017,12 +1738,10 @@
             if (tanggal) formData.append('tanggal_surat', tanggal);
 
             // Gunakan path hasil upload langsung agar file tidak dikirim ulang.
-            const fileInput = document.querySelector('[name="file_surat_permohonan"]');
+            checkUploads();
             const uploadedHeader = document.querySelector('input[type="hidden"][name="file_surat_permohonan"][data-temp-path="true"]');
             if (uploadedHeader?.value) {
                 formData.append('file_surat_permohonan', uploadedHeader.value);
-            } else if (fileInput?.files[0]) {
-                formData.append('file_surat_permohonan', fileInput.files[0]);
             }
 
             const response = await fetch(API.createDraft, {
@@ -2099,6 +1818,13 @@
                 console.warn('Failed to update draft header:', lastDraftError);
                 return false;
             }
+            if (result.file_surat_permohonan) {
+                const header = form.querySelector('input[type="hidden"][name="file_surat_permohonan"]');
+                if (header && header.value === data.file_surat_permohonan) {
+                    header.value = result.file_surat_permohonan;
+                    header.dataset.tempPath = 'false';
+                }
+            }
             return true;
         } catch (e) {
             console.error('Update header error:', e);
@@ -2134,171 +1860,35 @@
             const formData = new FormData();
             formData.append('student_index', index);
 
-            // Collect all fields from this student card
-            let totalPayloadSize = 0; // Estimate
-            const inputs = card.querySelectorAll('input, select, textarea');
-            inputs.forEach(input => {
-                const name = input.name;
-                if (!name) return;
-
-                // Extract field name from siswa[0][field_name]
-                const match = name.match(/siswa\[\d+\]\[(.+)\]/);
-                if (match) {
-                    const fieldName = match[1];
-                    if (input.type === 'file') {
-                        if (input.files[0]) {
-                            formData.append(fieldName, input.files[0]);
-                            totalPayloadSize += input.files[0].size;
-                        }
-                    } else if (input.type === 'checkbox') {
-                        formData.append(fieldName, input.checked ? '1' : '0');
-                    } else {
-                        formData.append(fieldName, input.value);
-                    }
-                }
-            });
-
-            // ------------------------------------------------------------------
-            // SMART UPLOAD STRATEGY (Prevents 413 Payload Too Large)
-            // ------------------------------------------------------------------
-            const SERVER_LIMIT = 4.0 * 1024 * 1024; // 4.0MB Absolute Max per Request
-            const SEQUENTIAL_THRESHOLD = 3.0 * 1024 * 1024; // 3.0MB Threshold for splitting
-
-            // 1. Check for File Size Limits (Business Rules)
-            let oversizedFile = null;
-            let limitMsg = '';
-
-            inputs.forEach(input => {
-                if (input.type === 'file' && input.files[0]) {
-                    const fileSize = input.files[0].size;
-                    const fieldName = input.name;
-
-                    // Rapor: Max 2MB
-                    if (fieldName.includes('file_rapor')) {
-                        if (fileSize > 2 * 1024 * 1024) {
-                            oversizedFile = input.files[0].name;
-                            limitMsg = 'Maksimal 2 MB untuk file Rapor.';
-                        }
-                    }
-                    // Others: Max 1MB
-                    else {
-                        if (fileSize > 1 * 1024 * 1024) {
-                            oversizedFile = input.files[0].name;
-                            limitMsg = 'Maksimal 1 MB untuk dokumen ini.';
-                        }
-                    }
-
-                    // Absolute Server Safe Limit (4MB)
-                    if (fileSize > 4 * 1024 * 1024) {
-                        oversizedFile = input.files[0].name;
-                        limitMsg = 'File terlalu besar (Server Limit 4MB).';
-                    }
-                }
-            });
-
-            if (oversizedFile) {
-                const sizeMB = (SERVER_LIMIT / (1024 * 1024)).toFixed(1);
-                alert(`⚠️ Gagal Menyimpan: File "${oversizedFile}" melebihi batas.\n\n${limitMsg}`);
-                showSaveIndicator('Gagal: File terlalu besar', 'error');
-                isSaving = false;
-                return false;
+            checkUploads();
+            const staged = [];
+            for (const input of card.querySelectorAll('input, select, textarea')) {
+                if (!input.name || input.type === 'file') continue;
+                const match = input.name.match(/^siswa\[\d+\]\[(.+)\]$/);
+                if (!match) continue;
+                if (input.dataset.tempPath === 'true') staged.push([input, match[1]]);
+                formData.append(match[1], input.type === 'checkbox' ? (input.checked ? '1' : '0') : input.value);
             }
 
-            // 2. Decide Strategy
-            if (totalPayloadSize > SEQUENTIAL_THRESHOLD) {
-                console.info(`Total payload ${totalPayloadSize} bytes > ${SEQUENTIAL_THRESHOLD}. Switching to sequential upload.`);
+            const response = await fetch(API.addStudent(draftId), {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': CSRF_TOKEN, 'Accept': 'application/json' },
+                body: formData
+            });
+            if (!response.ok) throw new Error(await readErrorMessage(response) || 'Gagal menyimpan murid');
 
-                // 1. Upload Text Data + First File (to create/update record)
-                // 2. Upload remaining files one by one
-
-                let filesToSend = [];
-                inputs.forEach(input => {
-                    if (input.type === 'file' && input.files[0]) {
-                        const match = input.name.match(/siswa\[\d+\]\[(.+)\]/);
-                        if (match) filesToSend.push({ field: match[1], file: input.files[0] });
-                    }
-                });
-
-                // Helper to build base FormData (Text only)
-                const buildBaseFormData = () => {
-                    const fd = new FormData();
-                    fd.append('student_index', index);
-                    inputs.forEach(input => {
-                        const name = input.name;
-                        if (!name || input.type === 'file') return; // Skip files
-                        const match = name.match(/siswa\[\d+\]\[(.+)\]/);
-                        if (match) {
-                            const fieldName = match[1];
-                            if (input.type === 'checkbox') fd.append(fieldName, input.checked ? '1' : '0');
-                            else fd.append(fieldName, input.value);
-                        }
-                    });
-                    return fd;
-                };
-
-                // Execute Sequential Uploads
-                let successCount = 0;
-                const baseFormData = buildBaseFormData();
-                const studentResponse = await fetch(API.addStudent(draftId), {
-                    method: 'POST',
-                    headers: { 'X-CSRF-TOKEN': CSRF_TOKEN, 'Accept': 'application/json' },
-                    body: baseFormData
-                });
-                if (!studentResponse.ok) {
-                    throw new Error(await readErrorMessage(studentResponse) || 'Gagal menyimpan data murid');
-                }
-
-                for (let i = 0; i < filesToSend.length; i++) {
-                    const fileItem = filesToSend[i];
-                    showSaveIndicator(`Mengupload file ${i + 1}/${filesToSend.length} (${(fileItem.file.size / 1024 / 1024).toFixed(1)} MB)...`);
-
-                    const fd = new FormData();
-                    fd.append('student_index', index);
-                    fd.append('files_only', '1');
-                    fd.append(fileItem.field, fileItem.file);
-
-                    const response = await fetch(API.addStudent(draftId), {
-                        method: 'POST',
-                        headers: { 'X-CSRF-TOKEN': CSRF_TOKEN, 'Accept': 'application/json' },
-                        body: fd
-                    });
-
-                    if (!response.ok) {
-                        throw new Error(await readErrorMessage(response) || `Gagal upload file ${fileItem.field}`);
-                    }
-
-                    const result = await response.json();
-                    if (!result.success) throw new Error(result.message || `Gagal upload file ${fileItem.field}`);
-                    successCount++;
-                }
-
-                savedStudents.add(index);
-                markTabAsSaved(index);
-                showSaveIndicator('Semua data berhasil disimpan ✓', 'success');
-                return true;
-
-            } else {
-                // STANDARD UPLOAD (Small Payload)
-                const response = await fetch(API.addStudent(draftId), {
-                    method: 'POST',
-                    headers: { 'X-CSRF-TOKEN': CSRF_TOKEN, 'Accept': 'application/json' },
-                    body: formData
-                });
-
-                if (!response.ok) {
-                    throw new Error(await readErrorMessage(response) || 'Gagal menyimpan murid');
-                }
-
-                const result = await response.json();
-                if (result.success) {
-                    savedStudents.add(index);
-                    markTabAsSaved(index);
-                    showSaveIndicator('Murid #' + (index + 1) + ' tersimpan ✓', 'success');
-                    return true;
-                } else {
-                    throw new Error(result.message || 'Failed to save student');
+            const result = await response.json();
+            if (!result.success) throw new Error(result.message || 'Gagal menyimpan murid');
+            for (const [input, field] of staged) {
+                if (result.file_paths?.[field]) {
+                    input.value = result.file_paths[field];
+                    input.dataset.tempPath = 'false';
                 }
             }
+            savedStudents.add(index);
+            markTabAsSaved(index);
+            showSaveIndicator('Murid #' + (index + 1) + ' tersimpan ✓', 'success');
+            return true;
         } catch (e) {
             console.error('Save student error:', e);
             const errorMsg = e.message === 'Failed to save student' ? 'Gagal menyimpan murid' : e.message;
@@ -2352,6 +1942,10 @@
         }
 
         try {
+            const header = form.querySelector('input[name="file_surat_permohonan"][data-temp-path="true"]');
+            if (header && !await updateDraftHeader(draftId, { file_surat_permohonan: header.value })) {
+                throw new Error(lastDraftError || 'Surat Permohonan gagal disimpan.');
+            }
             const response = await fetch(API.finalize(draftId), {
                 method: 'POST',
                 headers: {
@@ -2482,7 +2076,7 @@
                 }
             }
 
-            // Create draft if not exists
+            checkUploads();
             await createDraftIfNeeded(true);
 
             if (!draftId) {

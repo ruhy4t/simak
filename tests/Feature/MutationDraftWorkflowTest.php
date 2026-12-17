@@ -705,8 +705,17 @@ class MutationDraftWorkflowTest extends TestCase
             'kelas' => 'VII', 'tanggal_diterima' => '2026-08-01', 'nama_sekolah_asal' => 'SD Uji',
             'alamat_sekolah_asal' => 'Bogor', 'provinsi_asal' => 'Jawa Barat', 'kabupaten_kota_asal' => 'Bogor',
         ];
-        $saved = $controller->addStudentToDraft($this->jsonRequest('/mutasi-masuk/draft/'.$id.'/siswa', $student), $id);
+        Storage::fake('local');
+        $temporary = app(TemporaryUploadService::class)->createPath('rapor.pdf', Auth::id());
+        Storage::disk('local')->put($temporary, "%PDF-1.4\n% rapor\n");
+        $saved = $controller->addStudentToDraft($this->jsonRequest('/mutasi-masuk/draft/'.$id.'/siswa', $student + [
+            'file_rapor' => $temporary,
+        ]), $id);
         $this->assertSame(200, $saved->getStatusCode(), json_encode($saved->getData(true)));
+        $permanent = $saved->getData(true)['file_paths']['file_rapor'];
+        Storage::disk('private_docs')->assertExists($permanent);
+        Storage::disk('local')->assertMissing($temporary);
+        $this->assertDatabaseHas('mutasi_masuk_siswa', ['id_mutasi' => $id, 'file_rapor' => $permanent]);
 
         $fileRequest = Request::create('/mutasi-masuk/draft/'.$id.'/siswa', 'POST', [
             'student_index' => 0, 'files_only' => '1',
@@ -898,7 +907,8 @@ class MutationDraftWorkflowTest extends TestCase
         $this->assertStringContainsString('if (isFinalizing) return;', $incomingScript);
 
         $outgoingView = file_get_contents(resource_path('views/mutasi/keluar/create.blade.php'));
-        $this->assertStringContainsString("route('api.upload-temp')", $outgoingView);
+        $this->assertSame(2, substr_count($outgoingView, 'await window.uploadMutasiFile('));
+        $this->assertStringContainsString("@include('mutasi.upload-script')", $outgoingView);
         $this->assertStringContainsString('File sudah tersimpan di draft', $outgoingView);
 
         $outgoingController = file_get_contents(app_path('Http/Controllers/MutasiController.php'));

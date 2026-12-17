@@ -14,13 +14,13 @@ class TemporaryUploadController extends Controller
     {
     }
 
-    /**
-     * Handle temporary file upload.
-     * Stores file in 'temp_uploads' directory.
-     * Uses B2 in production (Vercel) since local storage is ephemeral.
-     */
+    // Local development and tests only. Production clients upload directly to B2.
     public function store(Request $request)
     {
+        if (!app()->environment('local', 'testing')) {
+            return response()->json(['success' => false, 'message' => 'Muat ulang halaman untuk mengunggah langsung ke B2.'], 409);
+        }
+
         $validator = Validator::make($request->all(), [
             'file' => 'required|file|mimes:pdf,jpg,jpeg,png,webp|max:2048', // Max 2MB
         ], [
@@ -77,18 +77,9 @@ class TemporaryUploadController extends Controller
      */
     public function generateUploadUrl(Request $request)
     {
-        // 1. Check if we should use Direct Upload (Only in Production/B2)
-        if (!$this->shouldUseDirectUpload()) {
-            return response()->json([
-                'use_check_upload' => false, // Signal frontend to use legacy POST
-                'message' => 'Direct upload not available (using local storage)',
-                'is_local' => true
-            ]);
-        }
-
-        // 2. Validate Request
         $validator = Validator::make($request->all(), [
             'filename' => 'required|string',
+            'size' => 'required|integer|min:1|max:'.config('uploads.temporary_max_bytes'),
             'content_type' => 'required|string|in:application/pdf,image/jpeg,image/png,image/webp'
         ], [
             'filename.required' => 'Nama file tidak terbaca.',
@@ -122,12 +113,12 @@ class TemporaryUploadController extends Controller
             ], 422);
         }
 
-        // Check if B2 Bucket and Endpoint are configured
-        if (!config('filesystems.disks.b2.bucket') || !config('filesystems.disks.b2.endpoint')) {
+        if ($this->temporaryUploads->disk() !== 'b2' || !config('filesystems.disks.b2.bucket')
+            || !config('filesystems.disks.b2.endpoint') || !config('filesystems.disks.b2.secret')) {
             return response()->json([
                 'success' => false,
-                'message' => 'Konfigurasi B2 (Bucket/Endpoint) belum lengkap di Vercel.'
-            ], 500);
+                'message' => 'Unggahan langsung ke B2 belum tersedia. Hubungi administrator.',
+            ], 503);
         }
 
         // Secure Filename
@@ -150,6 +141,7 @@ class TemporaryUploadController extends Controller
                 'region' => $region,
                 'endpoint' => $endpoint,
                 'use_path_style_endpoint' => true,
+                'request_checksum_calculation' => 'when_required',
                 'credentials' => [
                     'key' => $key,
                     'secret' => $secret,
@@ -182,17 +174,5 @@ class TemporaryUploadController extends Controller
             return $this->safeJsonError('Gagal membuat URL upload', $e);
         }
     }
-
-    /**
-     * Check if direct upload should be used
-     */
-    private function shouldUseDirectUpload(): bool
-    {
-        // Use direct upload if B2 is configured (Keys exist)
-        // We removed the strictly 'production' check to allow testing B2 in other environments if needed
-        // provided the keys are set in .env
-        return !empty(config('filesystems.disks.b2.key')) && !empty(config('filesystems.disks.b2.bucket'));
-    }
-
 
 }

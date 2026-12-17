@@ -40,21 +40,9 @@ document.querySelectorAll('form[data-revision-upload]').forEach(form => {
                     throw new Error(`${file.name} melebihi batas ${max} MB.`);
                 }
                 status.textContent = `Mengunggah dokumen ${paths.length + 1} dari ${selected.length}…`;
-                const data = new FormData();
-                data.append('file', file);
-                const response = await fetch(form.dataset.revisionUpload, {
-                    method: 'POST',
-                    headers: { Accept: 'application/json', 'X-CSRF-TOKEN': form.elements._token.value },
-                    body: data,
-                });
-                const result = await response.json().catch(() => ({}));
-                if ([401, 419].includes(response.status)) throw new Error('Sesi berakhir. Muat ulang halaman dan masuk kembali.');
-                if (response.status === 429) throw new Error('Terlalu banyak unggahan. Tunggu sebentar lalu coba lagi.');
-                if (!response.ok || !result.success || !result.path) {
-                    throw new Error(result.errors?.file?.[0] || `Gagal mengunggah ${file.name}. Silakan coba lagi.`);
-                }
+                const path = await window.uploadMutasiFile(file, form.elements._token.value);
                 const name = input.name.replace(/^([a-z_]+)/, 'revision_files[$1]');
-                paths.push([name, result.path]);
+                paths.push([name, path]);
             }
             inputs.forEach(input => { input.disabled = false; });
             if (!form.reportValidity()) {

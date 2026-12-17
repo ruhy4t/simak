@@ -390,7 +390,7 @@
                 if (form.requestSubmit) {
                     form.requestSubmit();
                 } else {
-                    form.submit();
+                    form.dispatchEvent(new Event('submit', { cancelable: true }));
                 }
             }, 100);
         }
@@ -446,4 +446,5 @@
         console.log('Students data:', window.MUTASI_CONFIG.students);
         @endif
     </script>
-<script src="{{ asset('js/mutasi-masuk.js') }}?v={{ config('app.asset_version') }}"></script>@endpush
+    @include('mutasi.upload-script')
+    <script src="{{ asset('js/mutasi-masuk.js') }}?v={{ config('app.asset_version') }}"></script>@endpush

@@ -140,6 +140,12 @@ B2_BUCKET=
 B2_ENDPOINT=
 ```
 
+### Unggah langsung dokumen mutasi
+
+Pada `APP_ENV=production`, formulir pengajuan, draft, dan revisi Mutasi Masuk maupun Keluar meminta URL bertanda tangan ke `/ajax/upload-temp-url`. Browser mengirim setiap dokumen melalui `PUT` ke B2. Jika B2 gagal, aplikasi menghentikan unggahan. Server tetap memeriksa kepemilikan, ukuran, dan isi berkas sebelum menyimpannya sebagai dokumen pengajuan.
+
+Di bucket B2, izinkan origin aplikasi yang digunakan (termasuk domain Preview yang diuji), metode S3 `PUT`, dan header `Content-Type` sesuai [panduan CORS Backblaze](https://www.backblaze.com/docs/cloud-storage-cross-origin-resource-sharing-rules). Gunakan endpoint HTTPS sesuai region bucket. Di panel Network browser, pastikan permintaan ke aplikasi hanya berisi metadata dan referensi dokumen, sedangkan isi file hanya dikirim ke B2. Mode `local` dan `testing` tetap menggunakan penyimpanan lokal.
+
 ### Redis opsional di Vercel
 
 Vercel mendukung Redis melalui integrasi Marketplace seperti Upstash Redis atau Redis Cloud. Aplikasi tetap memakai cache database secara default agar deployment lama tidak berubah.

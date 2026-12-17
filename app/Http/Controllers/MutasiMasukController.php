@@ -518,43 +518,7 @@ class MutasiMasukController extends Controller
 
             $idMutasi = $draft?->id_mutasi ?? $this->mutasiService->generateMutasiMasukId();
 
-            // Upload surat permohonan
-            $fileSuratPermohonan = null;
-            if ($request->hasFile('file_surat_permohonan')) {
-                $fileSuratPermohonan = $this->fileUploadService->uploadSuratPermohonan($request, $idMutasi);
-            } elseif ($request->filled('file_surat_permohonan') && is_string($request->input('file_surat_permohonan'))) {
-                $tempPath = $request->input('file_surat_permohonan');
-                if (str_contains($tempPath, 'temp_uploads/')) {
-                    $ext = pathinfo($tempPath, PATHINFO_EXTENSION);
-                    $newFilename = "surat_permohonan_{$idMutasi}.{$ext}";
-                    // Destination: dokumen/mutasi_masuk/Y/m/d/filename
-                    $destPath = "dokumen/mutasi_masuk/" . date('Y/m/d') . "/{$newFilename}";
-
-                    $isCloud = $this->fileUploadService->isCloudStorage();
-                    $sourceDisk = $isCloud ? 'b2' : 'local';
-                    $destDisk = $isCloud ? 'b2' : 'private_docs';
-                    $relativeDestPath = "mutasi_masuk/" . date('Y/m/d') . "/{$newFilename}";
-
-                    try {
-                        if (Storage::disk($sourceDisk)->exists($tempPath)) {
-                            Storage::disk($destDisk)->put($relativeDestPath, Storage::disk($sourceDisk)->get($tempPath));
-                            $fileSuratPermohonan = $relativeDestPath;
-                            // Delete temp file to prevent reuse
-                            try {
-                                Storage::disk($sourceDisk)->delete($tempPath);
-                                Log::info("Deleted temp file after store: {$tempPath}");
-                            } catch (\Exception $delEx) {
-                                Log::warning("Could not delete temp file: {$tempPath}");
-                            }
-                        }
-                    } catch (\Exception $e) {
-                        Log::error("Failed to move temp header file (Store): " . $e->getMessage());
-                    }
-                } else {
-                    // ACCEPT EXISTING PERSISTENT PATH (Resume Draft)
-                    $fileSuratPermohonan = $tempPath;
-                }
-            }
+            $fileSuratPermohonan = $this->fileUploadService->uploadSuratPermohonan($request, $idMutasi);
 
             // Sanitize and insert header
             // Auto-approve if submitted by Dinas/SuperAdmin (they are the verifiers)
@@ -597,47 +561,6 @@ class MutasiMasukController extends Controller
                 // 1. Upload standard PDF files using service (Handles "File" objects)
                 $filePaths = $this->fileUploadService->uploadMutasiMasukSiswaFiles($request, $idMutasi, $idx);
 
-                // 2. Handle Async Uploads (Strings) for Standard Files
-                // Manually move files if they are strings (Fast Uploads)
-                $standardFields = [
-                    'file_surat_pindah',
-                    'file_surat_dapodik',
-                    'file_rekomendasi',
-                    'file_ijazah_sd',
-                    'file_rapor',
-                    'file_surat_penyaluran'
-                ];
-
-                $isCloud = $this->fileUploadService->isCloudStorage();
-                $sourceDisk = $isCloud ? 'b2' : 'local';
-                $destDisk = $isCloud ? 'b2' : 'private_docs';
-
-                foreach ($standardFields as $field) {
-                    $key = "siswa.{$idx}.{$field}";
-                    $val = $request->input($key);
-
-                    // If service didn't process it (no file object) AND we have a string path
-                    if (!isset($filePaths[$field]) && is_string($val) && !empty($val)) {
-                        if (str_contains($val, 'temp_uploads/')) {
-                            $ext = pathinfo($val, PATHINFO_EXTENSION);
-                            $newFilename = "{$idMutasi}_siswa{$idx}_{$field}.{$ext}";
-                            $relativeDestPath = $uploadPathKey . '/' . $newFilename;
-
-                            try {
-                                if (Storage::disk($sourceDisk)->exists($val)) {
-                                    Storage::disk($destDisk)->put($relativeDestPath, Storage::disk($sourceDisk)->get($val));
-                                    $filePaths[$field] = $relativeDestPath;
-                                }
-                            } catch (\Exception $e) {
-                                Log::error("Failed to move temp student file ($field) in Store: " . $e->getMessage());
-                            }
-                        } else {
-                            // PERSISTENT PATH (Resume Draft): Use existing
-                            $filePaths[$field] = $val;
-                        }
-                    }
-                }
-
                 // Handle file_rekam_didik (Image/PDF) separately
                 $field = 'file_rekam_didik';
                 $fileKey = "siswa.{$idx}.{$field}";
@@ -651,16 +574,9 @@ class MutasiMasukController extends Controller
                     // CASE 1: Temp File Path (String)
                     if (is_string($file)) {
                         if (str_contains($file, 'temp_uploads/')) {
-                            // Just use the service to move it. 
-                            // Note: We skip the WebP conversion logic for temp files to simplify, 
-                            // or we could implement it in service if really needed. 
-                            // For now, simple move is safer.
-                            $filePaths[$field] = $this->fileUploadService->uploadImage(
-                                $file,
-                                $idMutasi,
-                                "siswa{$idx}_{$field}",
-                                $uploadPathKey
-                            );
+                            $filePaths[$field] = strtolower(pathinfo($file, PATHINFO_EXTENSION)) === 'pdf'
+                                ? $this->fileUploadService->uploadPdf($file, $idMutasi, "siswa{$idx}_{$field}", $uploadPathKey)
+                                : $this->fileUploadService->uploadImage($file, $idMutasi, "siswa{$idx}_{$field}", $uploadPathKey);
                         } else {
                             // PERSISTENT PATH (Resume Draft)
                             $filePaths[$field] = $file;
@@ -1827,7 +1743,10 @@ class MutasiMasukController extends Controller
                 DB::table('mutasi_masuk')->where('id_mutasi', $id)->update($updateData);
             }
 
-            return response()->json(['success' => true]);
+            return response()->json([
+                'success' => true,
+                'file_surat_permohonan' => $updateData['file_surat_permohonan'] ?? null,
+            ]);
 
         } catch (\Exception $e) {
             Log::error("Update Draft Header Error: " . $e->getMessage());
@@ -2126,11 +2045,6 @@ class MutasiMasukController extends Controller
                     elseif ($request->filled($field) && is_string($request->input($field))) {
                         $tempPath = $request->input($field);
                         if (str_contains($tempPath, 'temp_uploads/')) {
-                            // DELETE OLD FILE IF EXISTS
-                            if ($existingStudent && !empty($existingStudent->$field)) {
-                                $deleteOldFile($existingStudent->$field);
-                            }
-
                             $filePaths[$field] = $this->fileUploadService->uploadPdf(
                                 $tempPath,
                                 $id,
@@ -2189,10 +2103,6 @@ class MutasiMasukController extends Controller
                 } elseif ($request->filled($field) && is_string($request->input($field))) {
                     $tempPath = $request->input($field);
                     if (str_contains($tempPath, 'temp_uploads/')) {
-                        if ($existingStudent && !empty($existingStudent->file_rekam_didik)) {
-                            $deleteOldFile($existingStudent->file_rekam_didik);
-                        }
-
                         $extension = strtolower(pathinfo($tempPath, PATHINFO_EXTENSION));
                         $filePaths[$field] = $extension === 'pdf'
                             ? $this->fileUploadService->uploadPdf(
@@ -2254,6 +2164,12 @@ class MutasiMasukController extends Controller
                 $actionMsg = 'disimpan';
             }
 
+            foreach ($filePaths as $field => $path) {
+                if (!empty($existingStudent->$field) && $existingStudent->$field !== $path && !$request->hasFile($field)) {
+                    $deleteOldFile($existingStudent->$field);
+                }
+            }
+
             // Only update timestamp, NOT jumlah_siswa (preserve user's intended count)
             DB::table('mutasi_masuk')->where('id_mutasi', $id)->update([
                 'updated_at' => now()
@@ -2265,6 +2181,7 @@ class MutasiMasukController extends Controller
             return response()->json([
                 'success' => true,
                 'message' => 'Murid #' . ($studentIndex + 1) . ' berhasil ' . $actionMsg,
+                'file_paths' => $filePaths,
                 'student_count' => $actualCount
             ]);
 
