@@ -30,31 +30,22 @@ function revision(names, failAt = 0) {
         },
     };
     let busy = false;
-    const fetch = async (url, { body, method, headers, credentials }) => {
-        if (url === '/ajax/upload-temp-url') {
-            assert.equal(method, 'POST');
-            assert.equal(headers['X-CSRF-TOKEN'], 'token');
-            assert.deepEqual(JSON.parse(body), { filename: 'rapor.pdf', content_type: 'application/pdf', size: 1600000 });
-            return Response.json({
-                success: true, method: 'PUT', upload_url: 'https://b2.example/upload',
-                relative_path: 'temp/' + (uploads.length + 1), headers: { 'Content-Type': 'application/pdf' },
-            });
-        }
-        assert.equal(url, 'https://b2.example/upload');
-        assert.equal(method, 'PUT');
-        assert.equal(credentials, 'omit');
-        assert.equal(headers['X-CSRF-TOKEN'], undefined);
+    const fetch = async (url, { body, method, headers }) => {
+        assert.equal(url, '/ajax/upload-temp');
+        assert.equal(method, 'POST');
+        assert.equal(headers['X-CSRF-TOKEN'], 'token');
+        assert.deepEqual([...body.keys()], ['file']);
         assert.equal(busy, false);
         busy = true;
         await Promise.resolve();
-        uploads.push([body.size]);
+        uploads.push([body.get('file').size]);
         busy = false;
         return uploads.length === failAt ? new Response('Too large', { status: 413 })
-            : new Response(null, { status: 200 });
+            : Response.json({ success: true, path: 'temp/' + uploads.length });
     };
     const context = vm.createContext({
         document: { querySelectorAll: () => [form], createElement: () => status,
-            currentScript: { dataset: { signUrl: '/ajax/upload-temp-url' } } },
+            currentScript: { dataset: { uploadUrl: '/ajax/upload-temp' } } },
         window: { addEventListener() {} }, FormData, fetch, AbortSignal,
     });
     for (const script of ['mutasi-upload.js', 'revision-upload.js']) {
@@ -65,7 +56,7 @@ function revision(names, failAt = 0) {
         await handlers.submit({ preventDefault() { prevented = true; } });
         return prevented;
     };
-    return { send, uploads, submissions, inputs, status, button };
+    return { upload: context.window.uploadMutasiFile, send, uploads, submissions, inputs, status, button };
 }
 
 test('incoming revisions send one report per request and only references on submit', async () => {
@@ -93,9 +84,17 @@ test('failed upload keeps choices and prevents partial submission', async () => 
     await page.send();
     assert.equal(page.submissions.length, 0);
     assert.match(page.status.textContent, /belum dikirim/);
-    assert.match(page.status.textContent, /B2/);
+    assert.match(page.status.textContent, /terlalu besar/);
     assert.equal(page.button.disabled, false);
     assert.ok(page.inputs.every(input => !input.disabled && input.files.length));
     await page.send();
     assert.equal(page.submissions.length, 1);
+});
+
+test('concurrent file selections queue separate requests and block oversized files', async () => {
+    const page = revision([]);
+    const file = new File([new Uint8Array(2097152)], 'rapor.pdf');
+    await Promise.all([page.upload(file, 'token'), page.upload(file, 'token')]);
+    await assert.rejects(page.upload({ size: 2097153 }, 'token'), /2 MB/);
+    assert.deepEqual(page.uploads, [[2097152], [2097152]]);
 });

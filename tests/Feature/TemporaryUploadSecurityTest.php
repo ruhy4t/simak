@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Http\Controllers\TemporaryUploadController;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use App\Services\FileUploadService;
 use App\Services\TemporaryUploadService;
 use Illuminate\Filesystem\FilesystemAdapter;
@@ -32,30 +33,27 @@ class TemporaryUploadSecurityTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_production_signs_a_user_scoped_b2_put_without_a_relay(): void
+    public function test_production_relays_one_document_to_the_users_temporary_b2_folder(): void
     {
         $this->app['env'] = 'production';
-        config(['filesystems.disks.b2' => [
-            'key' => 'test-key', 'secret' => 'test-secret', 'bucket' => 'test-bucket',
-            'region' => 'us-west-004', 'endpoint' => 'https://s3.us-west-004.backblazeb2.com',
-        ]]);
-        $request = Request::create('/', 'POST', [
-            'filename' => 'rapor.pdf', 'content_type' => 'application/pdf', 'size' => 2048000,
-        ]);
-        $request->setUserResolver(fn () => Auth::user());
-        $controller = app(TemporaryUploadController::class);
-        $response = $controller->generateUploadUrl($request);
+        config(['filesystems.disks.b2.key' => 'test-key']);
+        $disk = Storage::fake('b2');
+        $upload = function ($file) {
+            $request = Request::create('/ajax/upload-temp', 'POST', [], [], ['file' => $file]);
+            $request->setUserResolver(fn () => Auth::user());
+
+            return app(TemporaryUploadController::class)->store($request);
+        };
+
+        $pdf = str_pad("%PDF-1.4\n", 2097152);
+        $response = $upload(UploadedFile::fake()->createWithContent('rapor.pdf', $pdf));
         $this->assertSame(200, $response->getStatusCode());
-        $data = $response->getData(true);
-        $this->assertSame('PUT', $data['method']);
-        $this->assertStringStartsWith('temp_uploads/42/', $data['relative_path']);
-        $this->assertStringStartsWith('https://s3.us-west-004.backblazeb2.com/test-bucket/'.$data['relative_path'].'?', $data['upload_url']);
-        $this->assertStringContainsString('X-Amz-Signature=', $data['upload_url']);
-        $this->assertStringNotContainsString('checksum-crc32', $data['upload_url']);
-        $this->assertStringNotContainsString('data-local-url', view('mutasi.upload-script')->render());
-        $this->assertSame(409, $controller->store($request)->getStatusCode());
-        $request->merge(['size' => 2097153]);
-        $this->assertSame(422, $controller->generateUploadUrl($request)->getStatusCode());
+        $path = $response->getData(true)['path'];
+        $this->assertStringStartsWith('temp_uploads/42/', $path);
+        $this->assertSame($pdf, $disk->get($path));
+        $this->assertSame(422, $upload(UploadedFile::fake()->createWithContent('besar.pdf', $pdf.'x'))->getStatusCode());
+        $this->assertSame(422, $upload(UploadedFile::fake()->createWithContent('salah.png', $pdf))->getStatusCode());
+        $this->assertCount(1, $disk->allFiles());
     }
 
     public function test_temporary_path_contains_owner_and_returns_verified_metadata(): void

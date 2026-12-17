@@ -140,11 +140,11 @@ B2_BUCKET=
 B2_ENDPOINT=
 ```
 
-### Unggah langsung dokumen mutasi
+### Unggah dokumen mutasi
 
-Pada `APP_ENV=production`, formulir pengajuan, draft, dan revisi Mutasi Masuk maupun Keluar meminta URL bertanda tangan ke `/ajax/upload-temp-url`. Browser mengirim setiap dokumen melalui `PUT` ke B2. Jika B2 gagal, aplikasi menghentikan unggahan. Server tetap memeriksa kepemilikan, ukuran, dan isi berkas sebelum menyimpannya sebagai dokumen pengajuan.
+Formulir pengajuan, draft, dan revisi Mutasi Masuk maupun Keluar mengirim satu dokumen per permintaan ke `/ajax/upload-temp`. Batas ukuran 1 MB per dokumen dan 2 MB untuk rapor. Laravel meneruskan berkas ke B2 di produksi menggunakan stream. Browser tidak memerlukan izin PUT ke bucket B2.
 
-Di bucket B2, izinkan origin aplikasi yang digunakan (termasuk domain Preview yang diuji), metode S3 `PUT`, dan header `Content-Type` sesuai [panduan CORS Backblaze](https://www.backblaze.com/docs/cloud-storage-cross-origin-resource-sharing-rules). Gunakan endpoint HTTPS sesuai region bucket. Di panel Network browser, pastikan permintaan ke aplikasi hanya berisi metadata dan referensi dokumen, sedangkan isi file hanya dikirim ke B2. Mode `local` dan `testing` tetap menggunakan penyimpanan lokal.
+Permintaan penyimpanan dan pengiriman akhir hanya membawa data formulir dan referensi berkas. Server memeriksa kepemilikan dan isi dokumen sebelum memindahkannya ke penyimpanan permanen. Mode lokal dan pengujian menggunakan penyimpanan lokal.
 
 ### Redis opsional di Vercel
 

@@ -16,7 +16,7 @@ class MutationRevisionFormTest extends TestCase
 
         $html = Blade::render($form."\n@yield('content')\n@stack('scripts')", compact('mutasi', 'siswaList'), true);
         $this->assertStringContainsString('data-revision-upload', $html);
-        $this->assertStringContainsString('data-sign-url="'.route('api.upload-temp-url').'"', $html);
+        $this->assertStringContainsString('data-upload-url="'.route('api.upload-temp').'"', $html);
         $this->assertSame(1, substr_count($html, 'js/revision-upload.js'));
 
         return $html;

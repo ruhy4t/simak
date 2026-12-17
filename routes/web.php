@@ -303,7 +303,7 @@ Route::middleware(['auth', EnsurePasswordChanged::class, EnsureSchoolTelegramLin
 // Keep old route for backward compatibility
 Route::middleware('auth')->group(function () {
     Route::post('/ajax/upload-temp', [TemporaryUploadController::class, 'store'])->middleware('throttle:uploads')->name('api.upload-temp');
-    Route::post('/ajax/upload-temp-url', [TemporaryUploadController::class, 'generateUploadUrl'])->middleware('throttle:uploads')->name('api.upload-temp-url');
+
     Route::match(['get', 'post'], '/ajax/debug-connection', function () {
         $user = request()->user();
         if (! app()->isLocal() && (! $user || ! in_array($user->role, ['Dinas', 'SuperAdmin'], true))) {
