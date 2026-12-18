@@ -719,6 +719,10 @@ class MutasiController extends Controller
         ]);
 
         if ($validator->fails()) {
+            if ($request->expectsJson()) {
+                return response()->json(['success' => false, 'errors' => $validator->errors()], 422);
+            }
+
             return back()->withErrors($validator)->withInput();
         }
 
@@ -816,7 +820,7 @@ class MutasiController extends Controller
             // via maybeStoreNewSchool() di completeLetter()
 
             DB::commit(); // COMMIT TRANSACTION - CRITICAL!
-            \App\Services\MutationStatisticsCache::invalidate();
+            rescue(fn () => \App\Services\MutationStatisticsCache::invalidate());
 
             // Notify only after the new submission is safely committed.
             try {
@@ -830,13 +834,24 @@ class MutasiController extends Controller
 
             Log::info("DEBUG: Transaction committed. Redirecting...");
 
-            return redirect()->route('mutasi.keluar.index')
-                ->with('success', "Mutasi {$idMutasi} berhasil dibuat dengan status: Menunggu Verifikasi Dinas");
+            $message = "Mutasi {$idMutasi} berhasil dibuat dengan status: Menunggu Verifikasi Dinas";
+            if ($request->expectsJson()) {
+                session()->flash('success', $message);
 
+                return response()->json(['success' => true, 'redirect' => route('mutasi.keluar.index')]);
+            }
+
+            return redirect()->route('mutasi.keluar.index')->with('success', $message);
         } catch (\Throwable $e) { // CATCH ALL ERRORS INCLUDING FATAL ERRORS
-            DB::rollBack(); // ROLLBACK on error
+            DB::rollBack();
+            if ($request->expectsJson() && $e instanceof \Illuminate\Validation\ValidationException) {
+                return response()->json(['success' => false, 'errors' => $e->errors()], 422);
+            }
             Log::error("CRITICAL ERROR MutasiKeluar: " . $e->getMessage() . " in " . $e->getFile() . ":" . $e->getLine());
             Log::error($e->getTraceAsString());
+            if ($request->expectsJson()) {
+                return $this->safeJsonError('Gagal menyimpan pengajuan mutasi keluar', $e);
+            }
             return back()->with('error', $this->safeErrorMessage('Gagal menyimpan pengajuan mutasi keluar'))->withInput();
         }
     }

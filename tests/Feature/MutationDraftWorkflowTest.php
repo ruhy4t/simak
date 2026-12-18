@@ -118,6 +118,82 @@ class MutationDraftWorkflowTest extends TestCase
         parent::tearDown();
     }
 
+    public function test_school_can_send_new_incoming_and_outgoing_submissions_with_staged_documents(): void
+    {
+        (require database_path('migrations/2024_01_01_000004_create_mutasi_masuk_siswa_table.php'))->up();
+        (require database_path('migrations/2025_12_29_000001_add_rekam_didik_to_mutasi_masuk_siswa.php'))->up();
+        Schema::table('mutasi_keluar', fn (Blueprint $table) => $table->softDeletes());
+        Schema::create('users', function (Blueprint $table) {
+            $table->string('role');
+            $table->string('telegram_chat_id');
+            $table->boolean('is_active');
+        });
+        Auth::user()->role = 'Sekolah';
+        $temp = Storage::fake('local');
+        $docs = Storage::fake('private_docs');
+        $stage = function ($field) use ($temp) {
+            $path = app(TemporaryUploadService::class)->createPath($field.'.pdf', Auth::id());
+            $temp->put($path, "%PDF-1.4 $field");
+
+            return $path;
+        };
+        $student = [
+            'nama_murid' => 'Murid Uji', 'nisn' => '0012345678', 'nis' => '123',
+            'tempat_lahir' => 'Bogor', 'tanggal_lahir' => '2012-01-02',
+            'jenis_kelamin' => 'L', 'kelas' => 'VIII',
+            'npsn_sekolah_asal' => '12345678', 'nama_sekolah_asal' => 'Sekolah Asal',
+            'alamat_sekolah_asal' => 'Bogor',
+        ];
+        $target = [
+            'npsn_sekolah_tujuan' => '87654321', 'nama_sekolah_tujuan' => 'Sekolah Tujuan',
+            'alamat_sekolah_tujuan' => 'Bandung',
+        ];
+        $incoming = $student + [
+            'tanggal_diterima' => '2026-01-05', 'provinsi_asal' => 'Jawa Barat', 'kabupaten_kota_asal' => 'Bogor',
+        ];
+        $fields = ['file_surat_pindah', 'file_surat_dapodik', 'file_rekomendasi', 'file_ijazah_sd', 'file_rapor', 'file_rekam_didik'];
+        foreach ($fields as $field) {
+            $incoming[$field] = $stage($field);
+        }
+        $payload = $target + [
+            'jumlah_siswa' => 1, 'nomor_surat' => '123', 'tanggal_surat' => '2026-01-05',
+            'file_surat_permohonan' => $stage('surat'), 'siswa' => [$incoming],
+        ];
+        $response = app(MutasiMasukController::class)->store($this->jsonRequest('/mutasi-masuk', $payload));
+        $this->assertSame(200, $response->getStatusCode(), $response->getContent());
+        $this->assertSame(route('mutasi.masuk.index'), $response->getData(true)['redirect']);
+        $this->assertDatabaseHas('mutasi_masuk', ['status' => 'Menunggu Verifikasi Dinas']);
+        $row = DB::table('mutasi_masuk_siswa')->first();
+        foreach ($fields as $field) {
+            $this->assertSame("%PDF-1.4 $field", $docs->get($row->$field));
+        }
+
+        $outgoing = $student + $target + [
+            'nomor_surat_sekolah' => '123', 'tanggal_surat_sekolah' => '2026-01-05',
+            'provinsi_tujuan' => 'Jawa Barat', 'kabupaten_kota_tujuan' => 'Bandung', 'alasan_pindah' => 'Domisili',
+        ];
+        $files = [];
+        foreach (['file_suket_keluar', 'file_suket_dapo', 'file_suket_diterima', 'file_rapor'] as $field) {
+            $files[$field] = $stage($field);
+        }
+        $controller = app(MutasiController::class);
+        $saved = $controller->saveDraft($this->jsonRequest('/mutasi-keluar/draft', $outgoing + $files + ['submit_after_save' => '1']));
+        $this->assertSame(200, $saved->getStatusCode(), $saved->getContent());
+        $outgoing['draft_id'] = $saved->getData(true)['id_mutasi'];
+        $invalid = $controller->store($this->jsonRequest('/mutasi-keluar', ['nisn' => '123'] + $outgoing));
+        $this->assertSame(422, $invalid->getStatusCode());
+        $this->assertArrayHasKey('nisn', $invalid->getData(true)['errors']);
+        $response = $controller->store($this->jsonRequest('/mutasi-keluar', $outgoing));
+        $this->assertSame(200, $response->getStatusCode(), $response->getContent());
+        $this->assertSame(route('mutasi.keluar.index'), $response->getData(true)['redirect']);
+        $this->assertDatabaseCount('mutasi_keluar', 1);
+        $row = DB::table('mutasi_keluar')->first();
+        $this->assertSame('Menunggu Verifikasi Dinas', $row->status);
+        foreach ($files as $field => $path) {
+            $this->assertSame("%PDF-1.4 $field", $docs->get($row->$field));
+        }
+    }
+
     public function test_outgoing_draft_can_be_saved_without_final_fields_or_extra_schema_column(): void
     {
         Storage::fake('private_docs');

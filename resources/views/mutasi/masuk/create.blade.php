@@ -387,10 +387,9 @@
 
             // Submit form after showing modal
             setTimeout(() => {
-                if (form.requestSubmit) {
-                    form.requestSubmit();
-                } else {
-                    form.dispatchEvent(new Event('submit', { cancelable: true }));
+                if (form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))) {
+                    window.resetMutasiMasukSubmitting();
+                    alert('Formulir belum siap. Muat ulang halaman sebelum mengirim pengajuan.');
                 }
             }, 100);
         }

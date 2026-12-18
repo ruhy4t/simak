@@ -442,6 +442,8 @@
                     <span>Kirim Pengajuan</span>
                 </button>
             </div>
+            <p id="submissionErrorKeluar" role="alert" tabindex="-1" hidden
+                class="whitespace-pre-line rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-800"></p>
         </form>
     </div>
 
@@ -474,6 +476,7 @@
             const form = document.getElementById('formMutasiKeluar');
             if (!form || !form.reportValidity()) return;
 
+            document.getElementById('submissionErrorKeluar').hidden = true;
             isSubmitting = true;
             const submitButton = document.getElementById('btnSubmitKeluar');
             if (submitButton) submitButton.disabled = true;
@@ -496,9 +499,29 @@
                 const fileInputs = Array.from(form.querySelectorAll('input[type="file"]'));
                 const selectedFiles = fileInputs.filter(input => input.files && input.files.length > 0);
 
+                async function sendSubmission() {
+                    status.textContent = 'Mengirim pengajuan...';
+                    const body = new FormData(form);
+                    fileInputs.forEach(input => body.delete(input.name));
+                    const response = await fetchWithTimeout(form.action, {
+                        method: 'POST',
+                        headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': form.elements._token.value },
+                        body,
+                    });
+                    const result = await response.json().catch(() => null);
+                    if (response.status === 401 || response.status === 419) {
+                        throw new Error('Sesi berakhir. Muat ulang halaman dan masuk kembali.');
+                    }
+                    if (!response.ok || !result?.success || !result.redirect) {
+                        const errors = Object.values(result?.errors || {}).flat().filter(Boolean);
+                        throw new Error(errors.join('\n') || result?.message ||
+                            'Status pengiriman belum dapat dipastikan. Periksa daftar Mutasi Keluar sebelum mencoba lagi.');
+                    }
+                    window.location.href = result.redirect;
+                }
+
                 if (selectedFiles.length === 0) {
-                    status.textContent = 'Mohon tunggu, data sedang dikirim ke server.';
-                    form.submit();
+                    await sendSubmission();
                     return;
                 }
 
@@ -557,9 +580,11 @@
                     form.appendChild(draftIdInput);
                 }
                 draftIdInput.value = draftId;
-                fileInputs.forEach(input => { input.value = ''; });
-                status.textContent = 'Mengirim pengajuan...';
-                form.submit();
+                selectedFiles.forEach(input => {
+                    input.value = '';
+                    input.required = false;
+                });
+                await sendSubmission();
             } catch (error) {
                 console.error('Submit outgoing mutation error:', error);
                 modal.classList.add('hidden');
@@ -571,7 +596,10 @@
                     : (error instanceof TypeError
                         ? 'Koneksi ke server terputus. Periksa koneksi internet, lalu coba kembali.'
                         : error.message);
-                alert(message || 'Pengajuan gagal dikirim. Silakan coba kembali.');
+                const notice = document.getElementById('submissionErrorKeluar');
+                notice.textContent = message || 'Pengajuan gagal dikirim. Silakan coba kembali.';
+                notice.hidden = false;
+                notice.focus();
             }
         }
     </script>

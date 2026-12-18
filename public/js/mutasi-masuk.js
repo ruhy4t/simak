@@ -58,7 +58,7 @@
                     <label class="block text-sm font-medium text-gray-700 mb-1">NISN *</label>
                     <input type="text" name="siswa[${index}][nisn]" maxlength="10" inputmode="numeric" pattern="[0-9]{10}" required
                         class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary-100 focus:border-primary-500 outline-none"
-                        placeholder="10 digit" oninput="window.lookupStudentByNisn(${index}, this.value)">
+                        placeholder="10 digit">
                     <p id="nisn_prefill_status_${index}" class="text-xs mt-1 text-gray-500">Masukkan 10 digit untuk mencari data SIMAK.</p>
                 </div>
                 <div>
@@ -114,7 +114,7 @@
                         <div class="relative">
                             <input type="text" name="siswa[${index}][npsn_sekolah_asal]" id="npsn_asal_${index}" 
                                 maxlength="8" class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary-100 focus:border-primary-500 outline-none"
-                                placeholder="8 karakter (contoh: 12345678 atau P1234567)" oninput="window.lookupNpsnAsal(${index}, this.value)">
+                                placeholder="8 karakter (contoh: 12345678 atau P1234567)">
                             <span id="npsn_loading_${index}" class="hidden absolute right-3 top-2.5 text-gray-400">
                                 <i class="bi bi-arrow-repeat animate-spin"></i>
                             </span>
@@ -154,7 +154,7 @@
                 <div class="mt-3">
                     <label class="flex items-center gap-2 cursor-pointer">
                         <input type="checkbox" name="siswa[${index}][asal_luar_negeri]" id="luar_negeri_${index}" value="1"
-                            class="w-5 h-5 rounded text-primary-600" onchange="window.toggleLuarNegeri(${index})">
+                            class="w-5 h-5 rounded text-primary-600">
                         <span class="text-sm font-medium text-gray-700">Murid berasal dari Luar Negeri</span>
                     </label>
                 </div>
@@ -199,13 +199,13 @@
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-1">Surat Pindah dari Sekolah Asal *</label>
                         <input type="file" name="siswa[${index}][file_surat_pindah]" accept=".pdf" required
-                            class="w-full px-4 py-2 border rounded-lg bg-white" onchange="window.validateFile(this, 1)">
+                            class="w-full px-4 py-2 border rounded-lg bg-white" data-max-mb="1">
                         <p class="text-xs text-gray-500 italic mt-1">Surat keterangan pindah asli. Maks 1MB.</p>
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-1">Surat Pindah dari Dapodik/Emis*</label>
                         <input type="file" name="siswa[${index}][file_surat_dapodik]" accept=".pdf" required
-                            class="w-full px-4 py-2 border rounded-lg bg-white" onchange="window.validateFile(this, 1)">
+                            class="w-full px-4 py-2 border rounded-lg bg-white" data-max-mb="1">
                         <p class="text-xs text-gray-500 italic mt-1">Dicetak dari Dapodik/Emis. Maks 1MB.</p>
                     </div>
                     <div id="rekomendasi_container_${index}">
@@ -213,25 +213,25 @@
                             Rekomendasi Dinas/Kemenag <span id="rekomendasi_required_${index}" class="text-red-500">*</span>
                         </label>
                         <input type="file" name="siswa[${index}][file_rekomendasi]" id="file_rekomendasi_${index}" accept=".pdf" required
-                            class="w-full px-4 py-2 border rounded-lg bg-white" onchange="window.validateFile(this, 1)">
+                            class="w-full px-4 py-2 border rounded-lg bg-white" data-max-mb="1">
                         <p class="text-xs text-gray-500 italic mt-1">Wajib diunggah. Silahkan unggah rekomendasi/keterangan mutasi keluar yang diterbitkan oleh Dinas Pendidikan / Kemenag asal. Maks 1MB.</p>
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-1">Ijazah SD *</label>
                         <input type="file" name="siswa[${index}][file_ijazah_sd]" accept=".pdf" required
-                            class="w-full px-4 py-2 border rounded-lg bg-white" onchange="window.validateFile(this, 1)">
+                            class="w-full px-4 py-2 border rounded-lg bg-white" data-max-mb="1">
                         <p class="text-xs text-gray-500 italic mt-1">Scan ijazah SD dari dokumen asli. Maks 1MB.</p>
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-1">Rapor SMP Lengkap *</label>
                         <input type="file" name="siswa[${index}][file_rapor]" accept=".pdf" required
-                            class="w-full px-4 py-2 border rounded-lg bg-white" onchange="window.validateFile(this, 2)">
+                            class="w-full px-4 py-2 border rounded-lg bg-white" data-max-mb="2">
                         <p class="text-xs text-gray-500 italic mt-1">Semester 1 s.d terakhir. Maks 2MB.</p>
                     </div>
                     <div id="penyaluran_container_${index}" class="hidden">
                         <label class="block text-sm font-medium text-gray-700 mb-1">Surat Penyaluran Kemdikdasmen *</label>
                         <input type="file" name="siswa[${index}][file_surat_penyaluran]" id="file_surat_penyaluran_${index}" accept=".pdf"
-                            class="w-full px-4 py-2 border rounded-lg bg-white" onchange="window.validateFile(this, 1)">
+                            class="w-full px-4 py-2 border rounded-lg bg-white" data-max-mb="1">
                         <p class="text-xs text-gray-500 italic mt-1">Wajib untuk murid luar negeri. Maks 1MB.</p>
                     </div>
                     <div id="rekam_didik_container_${index}">
@@ -239,7 +239,7 @@
                             Rekam Didik dari Dapodik <span id="rekam_didik_required_${index}" class="text-red-500">*</span>
                         </label>
                         <input type="file" name="siswa[${index}][file_rekam_didik]" id="file_rekam_didik_${index}" accept=".pdf,.jpg,.jpeg,.png" required
-                            class="w-full px-4 py-2 border rounded-lg bg-white" onchange="window.validateFile(this, 1)">
+                            class="w-full px-4 py-2 border rounded-lg bg-white" data-max-mb="1">
                         <p class="text-xs text-gray-500 italic mt-1">Silahkan koordinasi dengan bagian dapodik Dinas Pendidikan Kota Bogor untuk screenshot Rekam Didik. PDF/JPEG/PNG. Maks 1MB.</p>
                     </div>
                 </div>`}
@@ -985,11 +985,28 @@
         }, 500);
     };
 
+    function bindStudentInputs(container) {
+        container.addEventListener('change', ({ target }) => {
+            if (target.matches('input[type="file"][data-max-mb]')) {
+                window.validateFile(target, Number(target.dataset.maxMb));
+            } else if (target.name?.endsWith('[asal_luar_negeri]')) {
+                window.toggleLuarNegeri(Number(target.closest('.siswa-card').dataset.index));
+            }
+        });
+        container.addEventListener('input', ({ target }) => {
+            const field = target.name?.match(/^siswa\[(\d+)\]\[(nisn|npsn_sekolah_asal)\]$/);
+            if (!field) return;
+            const lookup = field[2] === 'nisn' ? window.lookupStudentByNisn : window.lookupNpsnAsal;
+            lookup(Number(field[1]), target.value);
+        });
+    }
+
     // --- Main Logic on Load ---
     document.addEventListener('DOMContentLoaded', () => {
         form = document.getElementById('formMutasiMasuk');
         jumlahInput = document.getElementById('jumlah_siswa');
         container = document.getElementById('siswaContainer');
+        if (container) bindStudentInputs(container);
         tabNav = document.getElementById('siswaTabNav');
         navButtons = document.getElementById('siswaNavButtons');
         prevBtn = document.getElementById('prevSiswa');
@@ -1912,6 +1929,10 @@
         isSaving = true;
         const uncertain = 'Status pengiriman belum dapat dipastikan. Periksa daftar Mutasi Masuk sebelum mencoba lagi.';
         try {
+            if (Array.from(form.querySelectorAll('input[type="file"]')).some(input => input.files.length)) {
+                showNotice('Pengajuan belum terkirim', 'Ada dokumen yang belum selesai diunggah. Pilih ulang dokumen tersebut sebelum mengirim.');
+                return;
+            }
             const data = new FormData(form);
             // Files already have hidden path inputs. Exclude only the binary entries.
             const body = new FormData();

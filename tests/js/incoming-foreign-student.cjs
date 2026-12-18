@@ -38,6 +38,29 @@ test('draft submission closes the loader and explains schedule or unexpected HTM
     assert.match(message.textContent, /Periksa daftar Mutasi Masuk/);
 });
 
+test('dynamic student cards handle new uploads and lookups without inline events', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../../public/js/mutasi-masuk.js'), 'utf8');
+    const template = source.slice(source.indexOf('function generateSiswaForm('), source.indexOf('function loadProvinces('));
+    assert.doesNotMatch(template, /on(change|input)=/);
+    assert.equal((template.match(/data-max-mb=/g) || []).length, 7);
+    const start = source.indexOf('function bindStudentInputs(');
+    const handlers = {};
+    const calls = [];
+    const window = {
+        validateFile: (input, limit) => calls.push([input.name, limit]),
+        lookupStudentByNisn: (index, value) => calls.push([index, value]),
+        lookupNpsnAsal: (index, value) => calls.push([index, value]),
+        toggleLuarNegeri: index => calls.push(index),
+    };
+    const bind = vm.runInNewContext('(' + source.slice(start, source.indexOf('\n    }', start) + 6) + ')', { window });
+    bind({ addEventListener: (event, listener) => { handlers[event] = listener; } });
+    handlers.change({ target: { matches: () => true, name: 'siswa[0][file_rapor]', dataset: { maxMb: '2' } } });
+    handlers.input({ target: { name: 'siswa[1][nisn]', value: '0012345678' } });
+    handlers.input({ target: { name: 'siswa[1][npsn_sekolah_asal]', value: '12345678' } });
+    handlers.change({ target: { matches: () => false, name: 'siswa[1][asal_luar_negeri]', closest: () => ({ dataset: { index: '1' } }) } });
+    assert.deepEqual(calls, [['siswa[0][file_rapor]', 2], [1, '0012345678'], [1, '12345678'], 1]);
+});
+
 test('single student submission keeps document paths and shows server errors before retrying', async () => {
     const source = fs.readFileSync(path.join(__dirname, '../../public/js/mutasi-masuk.js'), 'utf8');
     const extract = name => {
@@ -46,6 +69,7 @@ test('single student submission keeps document paths and shows server errors bef
     };
     const form = new FormData();
     form.action = '/mutasi-masuk';
+    form.querySelectorAll = () => [];
     form.append('draft_id', 'MM1');
     form.append('file_surat_permohonan', new Blob(['pdf']), 'surat.pdf');
     form.append('file_surat_permohonan', 'temp_uploads/42/surat.pdf');
