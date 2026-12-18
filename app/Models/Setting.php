@@ -73,7 +73,7 @@ class Setting extends Model
         return match ($type) {
             'boolean' => (bool) (int) $value,
             'integer' => (int) $value,
-            'json' => $value ? explode(',', $value) : [],
+            'json' => $value !== '' ? explode(',', $value) : [],
             default => $value,
         };
     }

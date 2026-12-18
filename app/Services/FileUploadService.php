@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
@@ -143,6 +144,17 @@ class FileUploadService
             if (! is_string($content) || ! $target->put($targetPath, $content)) {
                 throw new \RuntimeException('Berkas sementara gagal disalin ke penyimpanan.');
             }
+        }
+
+        // A rolled-back submission must still be able to reuse its temporary uploads.
+        if (DB::transactionLevel() > 0) {
+            DB::afterCommit(function () use ($source, $sourcePath) {
+                if (!rescue(fn () => $source->delete($sourcePath))) {
+                    Log::warning('Berkas sementara belum terhapus setelah pengiriman.');
+                }
+            });
+
+            return;
         }
 
         if (! $source->delete($sourcePath)) {

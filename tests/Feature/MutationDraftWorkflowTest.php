@@ -1020,6 +1020,14 @@ class MutationDraftWorkflowTest extends TestCase
         $this->postJson('/test-workday')->assertForbidden()->assertJsonPath('message', fn ($message) => str_contains($message, 'Senin, Selasa'));
         $this->travelTo(now()->parse('2026-12-14 14:30'));
         $this->postJson('/test-workday')->assertNoContent();
+
+        DB::table('settings')->where('key', 'allowed_days')->update(['value' => '0']);
+        DB::table('settings')->where('key', 'working_hours_end')->update(['value' => '17:00']);
+        \App\Models\Setting::clearCache();
+        $this->travelTo(now()->parse('2026-12-20 16:45'));
+        $this->postJson('/test-workday')->assertNoContent();
+        $this->travelTo(now()->parse('2026-12-20 17:01'));
+        $this->postJson('/test-workday')->assertForbidden()->assertJsonPath('message', fn ($message) => str_contains($message, '17:00 WIB'));
     }
 
     public function test_draft_routes_are_open_while_final_submission_remains_workday_restricted(): void
@@ -1049,6 +1057,49 @@ class MutationDraftWorkflowTest extends TestCase
         $outgoingController = file_get_contents(app_path('Http/Controllers/MutasiController.php'));
         $this->assertStringContainsString('->lockForUpdate()', $outgoingController);
         $this->assertStringContainsString("->whereNotIn('status', ['Draft', 'Dibatalkan', 'Ditolak'])", $outgoingController);
+    }
+
+    public function test_school_can_retry_a_resumed_draft_after_a_missing_document_is_reported(): void
+    {
+        (require database_path('migrations/2024_01_01_000004_create_mutasi_masuk_siswa_table.php'))->up();
+        (require database_path('migrations/2025_12_29_000001_add_rekam_didik_to_mutasi_masuk_siswa.php'))->up();
+        Auth::user()->role = 'Sekolah';
+        $temp = Storage::fake('local');
+        $docs = Storage::fake('private_docs');
+        $controller = app(MutasiMasukController::class);
+        $header = [
+            'jumlah_siswa' => 1, 'nomor_surat' => '123', 'tanggal_surat' => '2026-01-05',
+            'npsn_sekolah_tujuan' => '12345678', 'nama_sekolah_tujuan' => 'SMP Harapan Siswa',
+            'alamat_sekolah_tujuan' => 'Bogor',
+        ];
+        $id = $controller->createDraft($this->jsonRequest('/mutasi-masuk/draft', $header))->getData(true)['id_mutasi'];
+        $letter = app(TemporaryUploadService::class)->createPath('surat.pdf', Auth::id());
+        $temp->put($letter, '%PDF-1.4 surat');
+        $student = [
+            'nama_murid' => 'Murid Uji', 'nisn' => '0012345678', 'nis' => '123',
+            'tempat_lahir' => 'Bogor', 'tanggal_lahir' => '2012-01-02',
+            'jenis_kelamin' => 'L', 'kelas' => 'VIII', 'tanggal_diterima' => '2026-01-05',
+            'nama_sekolah_asal' => 'SMP Asal', 'alamat_sekolah_asal' => 'Bandung',
+            'provinsi_asal' => 'Jawa Barat', 'kabupaten_kota_asal' => 'Bandung',
+            'file_rapor' => 'rapor.pdf',
+        ];
+        foreach (['surat_pindah', 'surat_dapodik', 'rekomendasi', 'ijazah_sd', 'rekam_didik'] as $field) {
+            $student['file_'.$field] = $field.'.pdf';
+            $docs->put($field.'.pdf', '%PDF-1.4 test');
+        }
+        DB::table('mutasi_masuk_siswa')->insert($student + ['id_mutasi' => $id]);
+        $payload = $header + ['draft_id' => $id, 'file_surat_permohonan' => $letter, 'siswa' => [$student]];
+        $response = $controller->store($this->jsonRequest('/mutasi-masuk', $payload));
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString('Rapor', $response->getData(true)['message']);
+        $this->assertDatabaseHas('mutasi_masuk', ['id_mutasi' => $id, 'status' => 'Draft']);
+        $temp->assertExists($letter);
+
+        $docs->put('rapor.pdf', '%PDF-1.4 rapor');
+        $retry = $controller->store($this->jsonRequest('/mutasi-masuk', $payload));
+        $this->assertTrue($retry->getData(true)['success']);
+        $this->assertDatabaseHas('mutasi_masuk', ['id_mutasi' => $id, 'status' => 'Menunggu Verifikasi Dinas']);
+        $temp->assertMissing($letter);
     }
 
     public function test_submitting_incoming_draft_keeps_id_files_and_does_not_duplicate_on_retry(): void
@@ -1086,7 +1137,8 @@ class MutationDraftWorkflowTest extends TestCase
             ];
             $sequence = DB::table('mutation_id_sequences')->where('type', 'masuk')->value('last_value');
             $response = $controller->store($this->jsonRequest('/mutasi-masuk', $payload));
-            $this->assertSame(route('mutasi.masuk.index'), $response->getTargetUrl());
+            $this->assertSame(200, $response->getStatusCode());
+            $this->assertSame(['success' => true, 'redirect' => route('mutasi.masuk.index')], $response->getData(true));
             $this->assertDatabaseHas('mutasi_masuk', [
                 'id_mutasi' => $id, 'status' => 'Disetujui Dinas', 'file_surat_permohonan' => $path,
             ]);

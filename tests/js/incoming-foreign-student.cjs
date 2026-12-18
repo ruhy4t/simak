@@ -24,7 +24,9 @@ test('draft submission closes the loader and explains schedule or unexpected HTM
         window: { resetMutasiMasukSubmitting() { loading = false; } },
         fetch: async () => Response.json({ code: 'service_closed', message: 'Senin 08:00 - 14:30 WIB' }, { status: 403 }),
     };
-    const submit = vm.runInNewContext('(' + source.slice(start, end) + ')', context);
+    const noticeStart = source.indexOf('function showNotice(');
+    const noticeEnd = source.indexOf('    async function submitIncomingForm', noticeStart);
+    const submit = vm.runInNewContext(source.slice(noticeStart, noticeEnd) + '(' + source.slice(start, end) + ')', context);
     await submit();
     assert.equal(title.textContent, 'Layanan Tutup Sementara');
     assert.match(message.textContent, /14:30 WIB/);
@@ -34,6 +36,48 @@ test('draft submission closes the loader and explains schedule or unexpected HTM
     await submit();
     assert.equal(shown, 2);
     assert.match(message.textContent, /Periksa daftar Mutasi Masuk/);
+});
+
+test('single student submission keeps document paths and shows server errors before retrying', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '../../public/js/mutasi-masuk.js'), 'utf8');
+    const extract = name => {
+        const start = source.indexOf('async function ' + name + '(');
+        return source.slice(start, source.indexOf('\n    }', start) + 6);
+    };
+    const form = new FormData();
+    form.action = '/mutasi-masuk';
+    form.append('draft_id', 'MM1');
+    form.append('file_surat_permohonan', new Blob(['pdf']), 'surat.pdf');
+    form.append('file_surat_permohonan', 'temp_uploads/42/surat.pdf');
+    const messages = [];
+    const replies = [
+        Response.json({ code: 'service_closed', message: 'Tutup pukul 14:30 WIB' }, { status: 403 }),
+        Response.json({ errors: { nisn: ['NISN harus 10 digit'] } }, { status: 422 }),
+        Response.json({ message: 'Dokumen belum tersedia: Rapor' }, { status: 422 }),
+        new Response('Gateway Timeout', { status: 504 }),
+        Response.json({ success: true, redirect: '/mutasi-masuk' }),
+    ];
+    const sent = [];
+    const context = {
+        window: { location: { href: '/resume' } }, form, isSaving: false, CSRF_TOKEN: 'token',
+        FormData: class { constructor(initial) { return initial || new FormData(); } },
+        showNotice: (title, message) => messages.push(message),
+        fetch: async (url, options) => { sent.push(options.body); return replies.shift(); },
+    };
+    const submit = vm.runInNewContext(extract('readErrorMessage') + '\n(' + extract('submitIncomingForm') + ')', context);
+    for (const pattern of [/14:30 WIB/, /NISN harus 10 digit/, /Rapor/, /Periksa daftar Mutasi Masuk/]) {
+        await submit();
+        assert.match(messages.at(-1), pattern);
+        assert.equal(context.window.location.href, '/resume');
+        assert.equal(context.isSaving, false);
+    }
+    await submit();
+    assert.equal(context.window.location.href, '/mutasi-masuk');
+    assert.equal(sent.length, 5);
+    for (const body of sent) {
+        assert.equal(body.get('draft_id'), 'MM1');
+        assert.deepEqual(body.getAll('file_surat_permohonan'), ['temp_uploads/42/surat.pdf']);
+    }
 });
 
 async function submitAfterValidationFailure(failure) {

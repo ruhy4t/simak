@@ -1038,20 +1038,7 @@
                     return;
                 }
 
-                if (isSaving) return; // Prevent double click
-                isSaving = true;
-
-                // Show loading modal
-                const modal = document.getElementById('loadingModal');
-                if (modal) {
-                    modal.classList.remove('hidden');
-                    modal.classList.add('flex');
-                }
-
-                form.querySelectorAll('input[type="file"]').forEach(input => {
-                    input.disabled = true;
-                });
-                form.submit();
+                await submitIncomingForm();
             });
         }
 
@@ -1905,6 +1892,63 @@
         }
     }
 
+    function showNotice(title, message) {
+        window.resetMutasiMasukSubmitting?.();
+        const notice = document.getElementById('submissionNotice');
+        if (!notice?.showModal) {
+            alert(title + '\n\n' + message);
+            return;
+        }
+        notice.querySelector('#submissionTitle').textContent = title;
+        notice.querySelector('#submissionMessage').textContent = message;
+        notice.showModal();
+    }
+
+    async function submitIncomingForm() {
+        if (isSaving) {
+            showNotice('Pengajuan belum dikirim', 'Tunggu hingga penyimpanan draf selesai, lalu klik Kirim Pengajuan kembali.');
+            return;
+        }
+        isSaving = true;
+        const uncertain = 'Status pengiriman belum dapat dipastikan. Periksa daftar Mutasi Masuk sebelum mencoba lagi.';
+        try {
+            const data = new FormData(form);
+            // Files already have hidden path inputs. Exclude only the binary entries.
+            const body = new FormData();
+            for (const [key, value] of data) {
+                if (typeof value === 'string') body.append(key, value);
+            }
+            const response = await fetch(form.action, {
+                method: 'POST',
+                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF_TOKEN },
+                body
+            });
+            if (response.status === 401 || response.status === 419) {
+                showNotice('Sesi berakhir', 'Muat ulang halaman, lalu masuk kembali.');
+                return;
+            }
+            if (!response.headers.get('content-type')?.includes('application/json')) {
+                showNotice('Pengiriman Pengajuan', uncertain);
+                return;
+            }
+            if (!response.ok) {
+                const message = await readErrorMessage(response);
+                showNotice('Pengajuan belum terkirim', message || uncertain);
+                return;
+            }
+            const result = await response.json();
+            if (!result.success || !result.redirect) {
+                showNotice('Pengiriman Pengajuan', result.message || uncertain);
+                return;
+            }
+            window.location.href = result.redirect;
+        } catch {
+            showNotice('Pengiriman Pengajuan', uncertain);
+        } finally {
+            isSaving = false;
+        }
+    }
+
     /**
      * Finalize draft and submit for verification
      */
@@ -1982,18 +2026,6 @@
                 : e.message);
         } finally {
             isFinalizing = false;
-        }
-
-        function showNotice(title, message) {
-            window.resetMutasiMasukSubmitting?.();
-            const notice = document.getElementById('submissionNotice');
-            if (!notice?.showModal) {
-                alert(title + '\n\n' + message);
-                return;
-            }
-            notice.querySelector('#submissionTitle').textContent = title;
-            notice.querySelector('#submissionMessage').textContent = message;
-            notice.showModal();
         }
     }
 

@@ -374,35 +374,11 @@ class MutasiMasukController extends Controller
         $jumlahSiswa = (int) $request->jumlah_siswa;
         $isDinasEntry = in_array($user->role, ['Dinas', 'SuperAdmin'], true);
 
-        // Check Schedule (Only for non-Dinas/SuperAdmin)
-        if (!in_array($user->role, ['Dinas', 'SuperAdmin'])) {
-            $today = now();
-
-            // 1. Check Holiday
-            if (\App\Models\Holiday::isHoliday($today->format('Y-m-d'))) {
-                return back()->with('error', 'Maaf, layanan mutasi tutup pada hari libur nasional.');
-            }
-
-            // 2. Check Allowed Days
-            $allowedDays = \App\Models\Setting::getAllowedDays(); // Returns [1,2,3,4,5] etc.
-            if (!empty($allowedDays) && !in_array($today->dayOfWeek, $allowedDays)) {
-                return back()->with('error', 'Maaf, layanan mutasi tidak beroperasi hari ini.');
-            }
-
-            // 3. Check Allowed Hours
-            if (\App\Models\Setting::isHourRestrictionEnabled()) {
-                $startTime = \App\Models\Setting::get('working_hours_start', '08:00');
-                $endTime = \App\Models\Setting::get('working_hours_end', '15:00');
-                $currentTime = $today->format('H:i');
-
-                if ($currentTime < $startTime || $currentTime > $endTime) {
-                    return back()->with('error', "Maaf, layanan mutasi hanya dapat diakses pada pukul $startTime - $endTime WIB.");
-                }
-            }
-        }
-
         // Validate jumlah_siswa (Limit Removed, now just > 0)
         if ($jumlahSiswa < 1) {
+            if ($request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Jumlah murid minimal 1'], 422);
+            }
             return back()->withErrors(['jumlah_siswa' => 'Jumlah murid minimal 1'])->withInput();
         }
 
@@ -536,6 +512,9 @@ class MutasiMasukController extends Controller
         $validator = Validator::make($request->all(), $rules, $messages);
 
         if ($validator->fails()) {
+            if ($request->expectsJson()) {
+                return response()->json(['success' => false, 'errors' => $validator->errors()], 422);
+            }
             return back()->withErrors($validator);
         }
 
@@ -553,7 +532,10 @@ class MutasiMasukController extends Controller
                     || ($draft->pengusul !== $user->username && ! in_array($user->role, ['Dinas', 'SuperAdmin']))) {
                     DB::rollBack();
 
-                    return back()->with('error', 'Draft tidak ditemukan, sudah dikirim, atau tidak dapat Anda akses.')->withInput();
+                    $message = 'Draft tidak ditemukan, sudah dikirim, atau tidak dapat Anda akses.';
+                    return $request->expectsJson()
+                        ? response()->json(['success' => false, 'message' => $message], 422)
+                        : back()->with('error', $message)->withInput();
                 }
             }
 
@@ -725,12 +707,15 @@ class MutasiMasukController extends Controller
                 if ($missing) {
                     DB::rollBack();
 
-                    return back()->with('error', "Dokumen wajib belum tersedia:\n" . implode("\n", $missing))->withInput();
+                    $message = "Dokumen wajib belum tersedia:\n" . implode("\n", $missing);
+                    return $request->expectsJson()
+                        ? response()->json(['success' => false, 'message' => $message], 422)
+                        : back()->with('error', $message)->withInput();
                 }
             }
 
             DB::commit();
-            \App\Services\MutationStatisticsCache::invalidate();
+            rescue(fn () => \App\Services\MutationStatisticsCache::invalidate());
 
             // NOTE: Auto-save sekolah ke database hanya dilakukan saat status "Selesai" oleh Dinas
             // via maybeStoreNewSchool() di completeLetter()
@@ -748,12 +733,24 @@ class MutasiMasukController extends Controller
 
             Log::info("Mutasi Masuk created: {$idMutasi} by {$user->username}");
 
-            return redirect()->route('mutasi.masuk.index')
-                ->with('success', "Mutasi Masuk {$idMutasi} berhasil dibuat ({$jumlahSiswa} murid)");
+            $message = "Mutasi Masuk {$idMutasi} berhasil dibuat ({$jumlahSiswa} murid)";
+            if ($request->expectsJson()) {
+                session()->flash('success', $message);
+
+                return response()->json(['success' => true, 'redirect' => route('mutasi.masuk.index')]);
+            }
+
+            return redirect()->route('mutasi.masuk.index')->with('success', $message);
 
         } catch (\Exception $e) {
             DB::rollBack();
             Log::error("Mutasi Masuk Error: " . $e->getMessage());
+            if ($request->expectsJson()) {
+                if ($e instanceof \Illuminate\Validation\ValidationException) {
+                    return response()->json(['success' => false, 'errors' => $e->errors()], 422);
+                }
+                return $this->safeJsonError('Gagal menyimpan data mutasi masuk', $e);
+            }
             return back()->with('error', $this->safeErrorMessage('Gagal menyimpan data mutasi masuk'))->withInput();
         }
     }
@@ -1173,7 +1170,7 @@ class MutasiMasukController extends Controller
             $allowedDayNames = !empty($allowedDays) ? implode(', ', array_map(fn($d) => $dayNames[$d] ?? '', $allowedDays)) : 'Setiap Hari';
 
             $startTime = \App\Models\Setting::get('working_hours_start', '08:00');
-            $endTime = \App\Models\Setting::get('working_hours_end', '15:00');
+            $endTime = \App\Models\Setting::get('working_hours_end', '16:00');
             $blockData = [
                 'days' => $allowedDayNames,
                 'hours' => "{$startTime} - {$endTime} WIB"
@@ -1185,7 +1182,7 @@ class MutasiMasukController extends Controller
             }
 
             // 2. Check Allowed Days
-            if (!empty($allowedDays) && !in_array($today->dayOfWeekIso, $allowedDays)) {
+            if (!empty($allowedDays) && !in_array($today->dayOfWeek, $allowedDays)) {
                 return redirect()->route('mutasi.masuk.index')->with('schedule_block', $blockData);
             }
 
@@ -1255,41 +1252,6 @@ class MutasiMasukController extends Controller
         // Security: Strictly only the original proposer/pengusul can resubmit
         if ($mutasi->pengusul !== $user->username) {
             abort(403, 'Hanya akun pengusul yang dapat mengirim ulang data ini.');
-        }
-
-        // Check Schedule (Only for non-Dinas/SuperAdmin)
-        if (!in_array($user->role, ['Dinas', 'SuperAdmin'])) {
-            $today = now();
-
-            // Common Schedule Retrieval
-            $dayNames = [0 => 'Minggu', 1 => 'Senin', 2 => 'Selasa', 3 => 'Rabu', 4 => 'Kamis', 5 => 'Jumat', 6 => 'Sabtu'];
-            $allowedDays = \App\Models\Setting::getAllowedDays();
-            $allowedDayNames = !empty($allowedDays) ? implode(', ', array_map(fn($d) => $dayNames[$d] ?? '', $allowedDays)) : 'Setiap Hari';
-
-            $startTime = \App\Models\Setting::get('working_hours_start', '08:00');
-            $endTime = \App\Models\Setting::get('working_hours_end', '15:00');
-            $blockData = [
-                'days' => $allowedDayNames,
-                'hours' => "{$startTime} - {$endTime} WIB"
-            ];
-
-            // 1. Check Holiday
-            if (\App\Models\Holiday::isHoliday($today->format('Y-m-d'))) {
-                return redirect()->route('mutasi.masuk.index')->with('schedule_block', $blockData);
-            }
-
-            // 2. Check Allowed Days
-            if (!empty($allowedDays) && !in_array($today->dayOfWeekIso, $allowedDays)) {
-                return redirect()->route('mutasi.masuk.index')->with('schedule_block', $blockData);
-            }
-
-            // 3. Check Allowed Hours
-            if (\App\Models\Setting::isHourRestrictionEnabled()) {
-                $currentTime = $today->format('H:i');
-                if ($currentTime < $startTime || $currentTime > $endTime) {
-                    return redirect()->route('mutasi.masuk.index')->with('schedule_block', $blockData);
-                }
-            }
         }
 
         if (!in_array($mutasi->status, ['Perlu Perbaikan', 'Dibatalkan'])) {
