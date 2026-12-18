@@ -25,6 +25,45 @@ class RevisionUploadTest extends TestCase
         return $request;
     }
 
+    public function test_b2_revision_reads_once_and_copies_only_the_validated_version(): void
+    {
+        $this->app->instance('env', 'production');
+        $handler = new \Aws\MockHandler();
+        $handler->append(new \Aws\Result([
+            'Body' => '%PDF-1.4 revised', 'VersionId' => 'version-1', 'LastModified' => now(),
+        ]), new \Aws\Result(['CopyObjectResult' => ['ETag' => 'etag']]), new \Aws\Result(), new \Aws\Result());
+        config(['filesystems.disks.b2' => [
+            'driver' => 's3', 'key' => 'test', 'secret' => 'test', 'bucket' => 'test-docs',
+            'region' => 'us-east-1', 'handler' => $handler, 'throw' => true,
+        ]]);
+        $service = app(TemporaryUploadService::class);
+        $path = $service->createPath('rapor.pdf', 42);
+        $request = $service->revisionRequest($this->stagedRequest(['file_rapor' => $path]), [
+            'file_rapor' => 'required|file|mimes:pdf|max:2048',
+        ]);
+        $this->assertSame('GetObject', $handler->getLastCommand()->getName());
+        $this->assertSame($path, $handler->getLastCommand()['Key']);
+        $files = app(FileUploadService::class);
+        $paths = $files->uploadMutasiKeluarRevisionFiles($request, 'MK-1');
+        $this->assertSame('CopyObject', $handler->getLastCommand()->getName());
+        $this->assertSame("test-docs/$path?versionId=version-1", $handler->getLastCommand()['CopySource']);
+        $this->assertSame($paths['file_rapor'], $handler->getLastCommand()['Key']);
+        $files->cleanupRevision($request, ['old.pdf']);
+        $this->assertSame('DeleteObject', $handler->getLastCommand()->getName());
+        $this->assertCount(0, $handler);
+    }
+
+    public function test_revision_telegram_sends_to_each_recipient_despite_a_failed_response(): void
+    {
+        config(['services.telegram.bot_token' => 'test']);
+        \Illuminate\Support\Facades\Http::fakeSequence()->pushStatus(503)->pushStatus(200);
+        app(\App\Services\TelegramDeliveryService::class)->deliverRevision(['123', '456'], 'Revisi');
+        \Illuminate\Support\Facades\Http::assertSentCount(2);
+        foreach (['123', '456'] as $id) {
+            \Illuminate\Support\Facades\Http::assertSent(fn ($request) => $request['chat_id'] === $id);
+        }
+    }
+
     public function test_only_selected_outgoing_file_is_replaced(): void
     {
         $temp = Storage::fake('local');

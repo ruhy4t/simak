@@ -8,6 +8,30 @@ use RuntimeException;
 
 class TelegramDeliveryService
 {
+    public function deliverRevision(array $chatIds, string $message): void
+    {
+        $token = (string) config('services.telegram.bot_token', '');
+        if ($token === '') {
+            throw new RuntimeException('Telegram bot token is not configured.');
+        }
+
+        $responses = Http::pool(fn ($pool) => array_map(
+            fn ($chatId) => $pool->asForm()->timeout(4)->post("https://api.telegram.org/bot{$token}/sendMessage", [
+                'chat_id' => $chatId,
+                'text' => $message,
+                'parse_mode' => 'HTML',
+            ]),
+            $chatIds
+        ));
+        foreach ($responses as $response) {
+            if ($response instanceof \Throwable || !$response->successful()) {
+                Log::channel('metrics')->error('telegram.delivery_failed', [
+                    'status' => $response instanceof \Throwable ? null : $response->status(),
+                ]);
+            }
+        }
+    }
+
     public function deliver(string $chatId, string $message): void
     {
         $botToken = (string) config('services.telegram.bot_token', '');

@@ -1334,7 +1334,8 @@ class MutasiMasukController extends Controller
             $messages['file_surat_permohonan.max'] = 'File Surat Permohonan maksimal 1MB.';
         }
 
-        foreach (DB::table('mutasi_masuk_siswa')->where('id_mutasi', $id)->get() as $student) {
+        $students = DB::table('mutasi_masuk_siswa')->where('id_mutasi', $id)->get()->keyBy('id');
+        foreach ($students as $student) {
             foreach (\App\Models\MutasiMasuk::revisionStudentDocuments($student, $cancelled) as $field => $document) {
                 $key = "siswa.{$student->id}.{$field}";
                 if (!$document['editable']) {
@@ -1356,8 +1357,6 @@ class MutasiMasukController extends Controller
         }
 
         try {
-            DB::beginTransaction();
-
             // 1. Update Header
             $updateData = [
                 'nomor_surat' => $this->sanitize($request->nomor_surat),
@@ -1404,20 +1403,16 @@ class MutasiMasukController extends Controller
                 );
             }
 
-            DB::table('mutasi_masuk')->where('id_mutasi', $id)->update($updateData);
+            $studentUpdates = [];
 
             // 2. Update Students
             $siswaData = $request->input('siswa', []);
             // Need relative date path for direct usage if needed, but services handle it.
             $uploadPathKey = $this->fileUploadService->getDateBasedPath('masuk');
 
-            foreach ($siswaData as $siswaId => $data) {
-                // Ensure murid exists & belongs to this mutasi
-                $existingSiswa = DB::table('mutasi_masuk_siswa')->where('id', $siswaId)->where('id_mutasi', $id)->first();
-                if (!$existingSiswa)
-                    continue;
-
-                $siswaUpdate = [
+            foreach ($students as $siswaId => $existingSiswa) {
+                $data = $siswaData[$siswaId] ?? null;
+                $siswaUpdate = $data === null ? [] : [
                     'nama_murid' => $this->sanitize($data['nama_murid']),
                     'nisn' => $this->sanitizeNisn($data['nisn']),
                     'jenis_kelamin' => $data['jenis_kelamin'],
@@ -1549,44 +1544,44 @@ class MutasiMasukController extends Controller
                     }
                 }
 
-                DB::table('mutasi_masuk_siswa')
-                    ->where('id', $siswaId)
-                    ->update($siswaUpdate);
+                if ($siswaUpdate) {
+                    $studentUpdates[$siswaId] = $siswaUpdate;
+                }
             }
 
-            $this->revisionHistoryService->record(
-                'masuk',
-                $id,
-                ((int) ($mutasi->revision_count ?? 0)) + 1,
-                $mutasi->catatan_berkas,
-                $mutasi->status,
-                $user->username,
-                $revisionChanges
-            );
+            DB::transaction(function () use ($id, $mutasi, $updateData, $studentUpdates, $user, $revisionChanges) {
+                $updated = DB::table('mutasi_masuk')->where('id_mutasi', $id)
+                    ->where('status', $mutasi->status)->update($updateData);
+                if ($updated !== 1) {
+                    throw new \RuntimeException('Status pengajuan telah berubah.');
+                }
+                foreach ($studentUpdates as $siswaId => $siswaUpdate) {
+                    DB::table('mutasi_masuk_siswa')->where('id_mutasi', $id)
+                        ->where('id', $siswaId)->update($siswaUpdate);
+                }
 
-            DB::commit();
-
-            $temporaryUploads->clearRevisionUploads($request);
-            foreach ($replacedFiles as $oldPath) {
-                $this->fileUploadService->deleteOldFile($oldPath);
-            }
-
-            // Notify Dinas
-            $updatedMutasi = DB::table('mutasi_masuk')->where('id_mutasi', $id)->first();
-            if ($updatedMutasi) {
-                \App\Helpers\NotificationHelper::notifyDinasNewSubmission($updatedMutasi, 'masuk');
-            }
-
-            return redirect()->route('mutasi.masuk.show', $id)->with('success', 'Perbaikan berhasil dikirim ulang dan menunggu verifikasi Dinas.');
-
-        } catch (\Exception $e) {
-            DB::rollBack();
+                $this->revisionHistoryService->record(
+                    'masuk',
+                    $id,
+                    ((int) ($mutasi->revision_count ?? 0)) + 1,
+                    $mutasi->catatan_berkas,
+                    $mutasi->status,
+                    $user->username,
+                    $revisionChanges
+                );
+            });
+        } catch (\Throwable $e) {
             Log::error('Failed to save mutasi masuk revision: ' . $e->getMessage(), [
                 'exception' => $e,
             ]);
 
             return back()->with('error', $this->safeErrorMessage('Gagal menyimpan perbaikan data mutasi masuk'));
         }
+
+        rescue(fn () => $this->fileUploadService->cleanupRevision($request, $replacedFiles));
+        rescue(fn () => \App\Helpers\NotificationHelper::notifyRevision($id, 'masuk'));
+
+        return redirect()->route('mutasi.masuk.show', $id)->with('success', 'Perbaikan berhasil dikirim ulang dan menunggu verifikasi Dinas.');
     }
 
     public function lookupNpsn(string $npsn)

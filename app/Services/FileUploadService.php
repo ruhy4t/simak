@@ -150,6 +150,38 @@ class FileUploadService
         }
     }
 
+    public function cleanupRevision(\Illuminate\Http\Request $request, array $replaced): void
+    {
+        $replaced = array_filter($replaced);
+        if ($this->getDisk() !== 'b2' || !(Storage::disk('b2') instanceof \Illuminate\Filesystem\AwsS3V3Adapter)) {
+            $this->temporaryUploads->clearRevisionUploads($request);
+            foreach ($replaced as $path) {
+                $this->deleteOldFile($path);
+            }
+
+            return;
+        }
+
+        $client = Storage::disk('b2')->getClient();
+        $paths = array_unique(array_merge($request->attributes->get('revision_paths', []), $replaced));
+        foreach (array_chunk($paths, 8) as $batch) {
+            $pending = [];
+            foreach ($batch as $path) {
+                $pending[] = $client->deleteObjectAsync([
+                    'Bucket' => config('filesystems.disks.b2.bucket'),
+                    'Key' => $path,
+                    '@http' => ['timeout' => 3],
+                    '@retries' => 0,
+                ]);
+            }
+            foreach (\GuzzleHttp\Promise\Utils::settle($pending)->wait() as $result) {
+                if ($result['state'] === 'rejected') {
+                    report($result['reason']);
+                }
+            }
+        }
+    }
+
     /**
      * Delete old file from storage to save space
      */
@@ -292,7 +324,22 @@ class FileUploadService
 
         $disk = $this->getDisk();
 
-        // Upload to storage
+        // Only copy the exact version whose contents passed validation.
+        if ($disk === 'b2' && $file instanceof RevisionUpload && $file->versionId && $file->versionId !== 'null') {
+            $bucket = config('filesystems.disks.b2.bucket');
+            try {
+                Storage::disk($disk)->getClient()->copyObject([
+                    'Bucket' => $bucket,
+                    'Key' => $storedPath,
+                    'CopySource' => $bucket.'/'.$file->sourcePath.'?versionId='.rawurlencode($file->versionId),
+                ]);
+
+                return $storedPath;
+            } catch (\Aws\S3\Exception\S3Exception $e) {
+                Log::warning('Revision copy failed, saving validated bytes', ['code' => $e->getAwsErrorCode()]);
+            }
+        }
+
         if (!Storage::disk($disk)->put($storedPath, file_get_contents($file->getRealPath()))) {
             throw new \RuntimeException('Dokumen gagal disimpan.');
         }

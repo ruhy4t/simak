@@ -664,6 +664,82 @@ class MutationDraftWorkflowTest extends TestCase
         }
     }
 
+    public function test_incoming_revision_shows_each_new_report_to_dinas_even_if_notification_fails(): void
+    {
+        $this->createIncomingStudentTable();
+        (require database_path('migrations/2026_12_11_000000_create_mutation_revision_histories_table.php'))->up();
+        Schema::table('mutasi_masuk', fn (Blueprint $table) => $table->text('catatan_berkas')->nullable());
+        Schema::table('mutasi_masuk_siswa', function (Blueprint $table) {
+            $table->boolean('verif_rapor')->default(false);
+            $table->string('jenis_kelamin');
+            $table->string('kelas');
+            $table->date('tanggal_diterima');
+            $table->timestamps();
+        });
+        Schema::create('users', function (Blueprint $table) {
+            $table->string('role');
+            $table->string('telegram_chat_id');
+            $table->boolean('is_active');
+        });
+        DB::table('users')->insert(['role' => 'Dinas', 'telegram_chat_id' => '123', 'is_active' => 1]);
+        $this->mock(\App\Services\TelegramDeliveryService::class)
+            ->shouldReceive('deliverRevision')->once()->andThrow(new \RuntimeException('Telegram unavailable'));
+
+        Schema::create('holidays', function (Blueprint $table) {
+            $table->id();
+            $table->date('date');
+            $table->string('description');
+        });
+        Schema::create('settings', function (Blueprint $table) {
+            $table->string('key');
+            $table->string('value');
+            $table->string('type');
+        });
+        $this->travelTo(now()->startOfWeek()->setTime(10, 0));
+        Auth::user()->role = 'Sekolah';
+        $temp = Storage::fake('local');
+        $docs = Storage::fake('private_docs');
+        $input = [
+            'nomor_surat' => '1', 'tanggal_surat' => '2026-01-01', 'npsn_sekolah_tujuan' => '12345678',
+            'nama_sekolah_tujuan' => 'Sekolah Uji', 'alamat_sekolah_tujuan' => 'Bogor',
+        ];
+        DB::table('mutasi_masuk')->insert($input + [
+            'id_mutasi' => 'MM1', 'tanggal_pengajuan' => '2026-01-01', 'file_surat_permohonan' => 'surat.pdf',
+            'status' => 'Perlu Perbaikan', 'pengusul' => Auth::user()->username, 'jumlah_siswa' => 2,
+        ]);
+        foreach ([7, 21] as $id) {
+            $input['siswa'][$id] = [
+                'nama_murid' => "Murid $id", 'nisn' => '0012345678', 'jenis_kelamin' => 'L',
+                'kelas' => 'VII', 'tanggal_diterima' => '2026-01-01',
+            ];
+            DB::table('mutasi_masuk_siswa')->insert($input['siswa'][$id] + [
+                'id' => $id, 'id_mutasi' => 'MM1', 'asal_luar_negeri' => true,
+                'file_surat_penyaluran' => 'izin.pdf', 'file_ijazah_sd' => 'ijazah.pdf', 'file_rapor' => "old$id.pdf",
+            ]);
+            $docs->put("old$id.pdf", '%PDF-1.4 old');
+            $path = app(TemporaryUploadService::class)->createPath('rapor.pdf', Auth::id());
+            $temp->put($path, "%PDF-1.4 report $id");
+            $input['revision_files']['siswa'][$id]['file_rapor'] = $path;
+        }
+        $request = Request::create('/', 'PUT', $input);
+        $request->setUserResolver(fn () => Auth::user());
+        $controller = app(MutasiMasukController::class);
+        $response = $controller->revisionResubmit($request, 'MM1');
+        $this->assertSame(route('mutasi.masuk.show', 'MM1'), $response->getTargetUrl());
+        Auth::user()->role = 'Dinas';
+        Auth::user()->username = 'dinas-reviewer';
+        $view = $controller->show('MM1')->getData();
+        $this->assertSame('Menunggu Verifikasi Dinas', $view['mutasi']->status);
+        $this->assertCount(1, $view['revisionHistories']);
+        $this->assertCount(2, $view['siswaList']);
+        foreach ($view['siswaList'] as $student) {
+            $this->assertSame("%PDF-1.4 report {$student->id}", $docs->get($student->file_rapor));
+            $this->assertSame('ijazah.pdf', $student->file_ijazah_sd);
+            $docs->assertMissing("old{$student->id}.pdf");
+            $temp->assertMissing($input['revision_files']['siswa'][$student->id]['file_rapor']);
+        }
+    }
+
     public function test_incoming_revision_loads_school_region_without_replacing_submission_address(): void
     {
         Auth::user()->role = 'Dinas';

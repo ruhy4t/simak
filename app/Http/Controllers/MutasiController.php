@@ -567,18 +567,15 @@ class MutasiController extends Controller
             return back()->with('error', 'Gagal menyimpan perbaikan data mutasi keluar.');
         }
 
-        $this->temporaryUploadService->clearRevisionUploads($request);
+        $replacedFiles = [];
         foreach ($filePaths as $field => $newPath) {
             if (!empty($mutasi->$field) && $mutasi->$field !== $newPath) {
-                $this->fileUploadService->deleteOldFile($mutasi->$field);
+                $replacedFiles[] = $mutasi->$field;
             }
         }
 
-        // Notify Dinas about revision resubmission
-        $updatedMutasi = DB::table('mutasi_keluar')->where('id_mutasi', $id)->first();
-        if ($updatedMutasi) {
-            \App\Helpers\NotificationHelper::notifyDinasNewSubmission($updatedMutasi, 'keluar');
-        }
+        rescue(fn () => $this->fileUploadService->cleanupRevision($request, $replacedFiles));
+        rescue(fn () => \App\Helpers\NotificationHelper::notifyRevision($id, 'keluar'));
 
         return redirect()->route('mutasi.keluar.show', $id)
             ->with('success', '✅ Data berhasil dikirim ulang. Status kembali ke Menunggu Verifikasi Dinas.');

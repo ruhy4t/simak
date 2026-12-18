@@ -43,11 +43,19 @@ class NotificationHelper
         }
     }
 
+    public static function notifyRevision(string $id, string $type): void
+    {
+        $record = DB::table($type === 'masuk' ? 'mutasi_masuk' : 'mutasi_keluar')->where('id_mutasi', $id)->first();
+        if ($record) {
+            self::notifyDinasNewSubmission($record, $type, true);
+        }
+    }
+
     /**
      * Send notification to all Dinas users about new submission
      * Uses immediate sending so new submissions are not delayed by the daily worker.
      */
-    public static function notifyDinasNewSubmission(object $mutasi, string $type = 'keluar'): void
+    public static function notifyDinasNewSubmission(object $mutasi, string $type = 'keluar', bool $parallel = false): void
     {
         Log::info("notifyDinasNewSubmission called for type: {$type}");
 
@@ -67,6 +75,12 @@ class NotificationHelper
         }
 
         $message = self::buildNewSubmissionMessage($mutasi, $type);
+        if ($parallel) {
+            app(TelegramDeliveryService::class)->deliverRevision($dinasUsers->pluck('telegram_chat_id')->all(), $message);
+
+            return;
+        }
+
         $successCount = 0;
         $failCount = 0;
 

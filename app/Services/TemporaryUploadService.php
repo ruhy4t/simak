@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use Illuminate\Http\Request;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -34,13 +33,14 @@ class TemporaryUploadService
 
     /**
      * @param list<string>|null $allowedMimes
-     * @return array{path:string,disk:string,owner_id:string,extension:string,mime_type:string,size:int,last_modified:int}
+     * @return array{path:string,disk:string,owner_id:string,extension:string,mime_type:string,size:int,last_modified:int,version_id:?string}
      */
     public function validateOwned(
         string $path,
         int|string|null $expectedOwnerId = null,
         ?array $allowedMimes = null,
         ?string &$contents = null,
+        bool $revision = false,
     ): array {
         $normalized = str_replace('\\', '/', trim($path));
         if (! preg_match('#^temp_uploads/([1-9][0-9]*)/temp_[A-Za-z0-9_-]+\.([A-Za-z0-9]+)$#', $normalized, $matches)) {
@@ -61,17 +61,38 @@ class TemporaryUploadService
 
         $disk = $this->disk();
         $storage = Storage::disk($disk);
-        if (! $storage->exists($normalized)) {
-            throw ValidationException::withMessages(['file' => 'Upload sementara tidak ditemukan atau sudah kedaluwarsa.']);
+        $limit = (int) config('uploads.temporary_max_bytes');
+        if ($disk === 'b2' && $revision && $storage instanceof \Illuminate\Filesystem\AwsS3V3Adapter) {
+            // One bounded read supplies the bytes and metadata for the same object version.
+            try {
+                $object = $storage->getClient()->getObject([
+                    'Bucket' => config('filesystems.disks.b2.bucket'),
+                    'Key' => $normalized,
+                    'Range' => "bytes=0-{$limit}",
+                ]);
+            } catch (\Aws\S3\Exception\S3Exception $e) {
+                report($e);
+                throw ValidationException::withMessages(['file' => 'Dokumen sementara gagal dibaca. Silakan unggah ulang.']);
+            }
+            $contents = (string) $object['Body'];
+            $size = strlen($contents);
+            $lastModified = $object['LastModified']->getTimestamp();
+            $revisionVersion = $object['VersionId'] ?? null;
+        } else {
+            if (! $storage->exists($normalized)) {
+                throw ValidationException::withMessages(['file' => 'Upload sementara tidak ditemukan atau sudah kedaluwarsa.']);
+            }
+            $size = (int) $storage->size($normalized);
+            $lastModified = (int) $storage->lastModified($normalized);
+            $contents = null;
         }
 
-        $size = (int) $storage->size($normalized);
-        if ($size < 1 || $size > (int) config('uploads.temporary_max_bytes')) {
+        if ($size < 1 || $size > $limit) {
             throw ValidationException::withMessages(['file' => 'Ukuran upload sementara tidak valid atau melebihi 2 MB.']);
         }
 
         $detector = new \finfo(FILEINFO_MIME_TYPE);
-        $contents = $storage->get($normalized);
+        $contents ??= $storage->get($normalized);
         $mimeType = strtolower((string) $detector->buffer($contents));
         $extensionMimes = $mimeMap[$extension];
         if (! in_array($mimeType, $extensionMimes, true)
@@ -79,7 +100,6 @@ class TemporaryUploadService
             throw ValidationException::withMessages(['file' => 'Tipe isi upload sementara tidak sesuai dengan ekstensi.']);
         }
 
-        $lastModified = (int) $storage->lastModified($normalized);
         $oldestAllowed = now()->subHours((int) config('uploads.temporary_ttl_hours'))->timestamp;
         if ($lastModified < $oldestAllowed) {
             throw ValidationException::withMessages(['file' => 'Upload sementara sudah kedaluwarsa. Silakan unggah ulang.']);
@@ -93,6 +113,7 @@ class TemporaryUploadService
             'mime_type' => $mimeType,
             'size' => $size,
             'last_modified' => $lastModified,
+            'version_id' => $revisionVersion ?? null,
         ];
     }
 
@@ -111,15 +132,15 @@ class TemporaryUploadService
                 throw ValidationException::withMessages(['revision_files' => 'Dokumen ini tidak dapat diganti.']);
             }
 
-            $metadata = $this->validateOwned($path, $request->user()->getAuthIdentifier(), contents: $contents);
+            $metadata = $this->validateOwned($path, $request->user()->getAuthIdentifier(), contents: $contents, revision: true);
             $handle = tmpfile();
             if (!$handle || fwrite($handle, $contents) !== $metadata['size']) {
                 throw ValidationException::withMessages(['revision_files' => 'Dokumen tidak dapat dibaca. Silakan unggah ulang.']);
             }
             $handles[] = $handle;
             $paths[] = $metadata['path'];
-            Arr::set($files, $field, new UploadedFile(
-                stream_get_meta_data($handle)['uri'], basename($metadata['path']), $metadata['mime_type'], null, true
+            Arr::set($files, $field, new RevisionUpload(
+                stream_get_meta_data($handle)['uri'], $metadata['path'], $metadata['mime_type'], $metadata['version_id']
             ));
         }
 
